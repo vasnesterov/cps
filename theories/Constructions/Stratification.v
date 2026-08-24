@@ -9,6 +9,7 @@ Require Import Local.AbstractRewriting.
 Require Import Local.Substitution.
 Require Import Local.Constructions.Calculus.
 Require Import Local.Constructions.Conversion.
+Require Import Local.Constructions.Cumulativity.
 Require Import Local.Constructions.TypeSystem.
 Require Import Local.Constructions.Inversion.
 
@@ -101,24 +102,12 @@ Lemma is_arity_is_dec:
   forall t,
   { is_arity t } + { ~is_arity t }.
 Proof.
-  induction t.
+  induction t; try (right; now inversion 1).
   - left; constructor.
-  - right; inversion 1.
   - destruct IHt2.
     + left; now constructor.
     + right; now inversion 1.
-  - right; inversion 1.
-  - right; inversion 1.
-  - admit.
-  - admit.
-  - admit.
-  - admit.
-  - admit.
-  - admit.
-  - admit.
-  - admit.
-  - admit.
-Admitted.
+Qed.
 
 Definition schemes_only (R: typing_equivalence) (g: env): Prop :=
   forall d n,
@@ -252,6 +241,90 @@ Proof.
   (* Case: cons substitution. *)
   - trivial.
 Admitted.
+
+(* -------------------------------------------------------------------------- *)
+(* The theorem [sorting] above is FALSE AS STATED.
+
+   The culprit is the (PAIR) rule of the type system: it concludes that the term
+   [pair e f (sigma t u)] has type [sigma t u] from [G |- e: t] and from
+   [G |- f: u[e/x]] alone, without ever requiring that [Sigma x: t.u] itself be
+   well formed. Since the only rules which may assign a type to [sigma t u] are
+   (SIGMA), which does require [G, x: t |- u: s], and (CONV), which needs a
+   previous typing derivation for [sigma t u], it follows that we may build a
+   term whose type is a sigma type which is not typeable at all, and thus is not
+   a type scheme.
+
+   Note, further, that [typing_equivalence] is merely [env -> relation term], so
+   the relation [R] is completely arbitrary: it need not be a congruence, an
+   equivalence, or even stable under any environment change. We exploit that by
+   picking an [R] which is nonempty in the empty environment only. *)
+
+Definition bad_R: typing_equivalence :=
+  fun g e1 e2 =>
+    g = [] /\
+    ((e1 = pi boolean boolean /\ e2 = sort_term iset) \/
+     (e1 = boolean /\ e2 = abstraction boolean bool_tt)).
+
+(* In a nonempty environment, [bad_R] is empty, so cumulativity may only relate
+   a pi type to another pi type in there. *)
+
+Lemma bad_R_cumul_pi:
+  forall g x y,
+  cumul bad_R g x y ->
+  g <> [] ->
+  forall t u,
+  x = pi t u ->
+  exists t' u', y = pi t' u'.
+Proof.
+  induction 1; intros.
+  - destruct H as (?, _).
+    contradiction.
+  - destruct (IHcumul1 H1 t u H2) as (t1, (u1, ?)).
+    exact (IHcumul2 H1 t1 u1 H3).
+  - discriminate.
+  - discriminate.
+  - clear H1.
+    now exists t, u2.
+Qed.
+
+(* Thus, in the environment [x: Pi b: bool.bool], the variable [x] can only be
+   assigned pi types, and in particular it may never be assigned a sort. *)
+
+Lemma bad_R_bound:
+  forall x,
+  typing [decl_var (pi boolean boolean)] (bound 0) x bad_R ->
+  exists t u, x = pi t u.
+Proof.
+  intros.
+  dependent induction H.
+  - clear IHinfer.
+    dependent destruction H0.
+    now exists boolean, boolean.
+  - clear IHinfer.
+    dependent destruction H0.
+  - clear IHinfer2.
+    destruct (IHinfer1 t eq_refl eq_refl) as (t1, (u1, ?)).
+    apply bad_R_cumul_pi with (g := [decl_var (pi boolean boolean)])
+      (x := t) (t := t1) (u := u1).
+    + exact H1.
+    + intro; discriminate.
+    + assumption.
+Qed.
+
+(* And therefore the sigma type below is not typeable. *)
+
+Lemma bad_R_sigma:
+  forall x,
+  ~typing [] (sigma (pi boolean boolean) (bound 0)) x bad_R.
+Proof.
+  intros x ?.
+  dependent induction H.
+  - clear IHinfer1 IHinfer2.
+    apply bad_R_bound in H0 as (t1, (u1, ?)).
+    discriminate.
+  - clear IHinfer2.
+    exact (IHinfer1 t eq_refl eq_refl).
+Qed.
 
 Corollary validity:
   forall R g e t,

@@ -650,6 +650,65 @@ Proof.
     now apply IHts.
 Qed.
 
+Lemma pi_sequence_length:
+  forall n i,
+  length (sequence i n) = n.
+Proof.
+  induction n; simpl; intros.
+  - reflexivity.
+  - now rewrite IHn.
+Qed.
+
+Lemma pi_nth_error_sequence:
+  forall n j i,
+  j < n ->
+  nth_error (sequence i n) j = Some (i + j).
+Proof.
+  induction n; simpl; intros.
+  - exfalso; lia.
+  - destruct j; simpl.
+    + now rewrite Nat.add_0_r.
+    + rewrite IHn by lia.
+      f_equal; lia.
+Qed.
+
+Lemma pi_inst_fun_sequence_is_identity:
+  forall n k m,
+  inst_fun (subst_app (sequence 0 n) (subst_lift n)) k m = m.
+Proof.
+  intros; simpl.
+  destruct (le_gt_dec k m) as [ ? | ? ]; auto.
+  destruct (le_gt_dec n (m - k)) as [ ? | ? ].
+  - replace (nth_error (sequence 0 n) (m - k)) with (@None nat).
+    + rewrite pi_sequence_length; simpl.
+      destruct (le_gt_dec k (m - n)) as [ ? | ? ].
+      * unfold var, nat_dbVar, id; lia.
+      * unfold var, nat_dbVar, id; lia.
+    + symmetry; apply nth_error_None.
+      now rewrite pi_sequence_length.
+  - rewrite pi_nth_error_sequence by lia.
+    unfold Substitution.traverse, nat_dbTraverse, lift_fun.
+    destruct (le_gt_dec 0 (0 + (m - k))) as [ ? | ? ];
+    unfold var, nat_dbVar, id; lia.
+Qed.
+
+(* The [sigma] machinery keeps [inst] opaque; we open it up locally in order to
+   check that the above is really the identity substitution.  Note we avoid the
+   (admitted) rules [subst_VarShift], [subst_SCons] and [subst_MapEnv] here. *)
+Local Transparent inst inst_rec.
+
+Lemma pi_inst_sequence_is_identity:
+  forall n e,
+  inst (subst_app (sequence 0 n) (subst_lift n)) e = e.
+Proof.
+  intros.
+  unfold inst, inst_rec.
+  apply traverse_ids; intros.
+  apply pi_inst_fun_sequence_is_identity.
+Qed.
+
+Local Opaque inst inst_rec.
+
 Local Goal
   (* Let's check that the bound output version, i.e., [[y] p | x(y).q] ->
      [(\y)(p | q)], as described in Honda's paper, is derivable with the above
@@ -682,11 +741,14 @@ Proof.
     induction us; simpl; intros.
     + reflexivity.
     + now f_equal.
-  - assert (length (sequence 0 (length us)) = length us) by admit.
+  - assert (length (sequence 0 (length us)) = length us)
+      by apply pi_sequence_length.
     sigma.
     (* Clearly that's the identity substitution, this holds by reflexivity. *)
-    admit.
-Admitted.
+    rewrite H.
+    rewrite pi_inst_sequence_is_identity.
+    apply structural_refl.
+Qed.
 
 (* We define an asynchronous observability predicate, i.e., only output actions
    are observable, but not input ones. This is distinct from the usual notion in
@@ -709,6 +771,194 @@ Inductive observable: term -> nat -> Prop :=
     forall p q n,
     observable q n ->
     observable (parallel p q) n.
+
+(* Observability only depends on the (free) names a term can output on, so it
+   is preserved by any renaming which commutes with the shifting performed by
+   the restriction case and which is injective.  Both the lifting used by the
+   extrusion rule and the switching of bindings used by the exchange rule are
+   of this kind. *)
+
+Local Transparent lift inst_rec.
+
+Lemma observable_traverse:
+  forall f,
+  (forall k n, f (S k) (S n) = S (f k n)) ->
+  forall p n,
+  observable p n ->
+  forall k,
+  observable (traverse f k p) (f k n).
+Proof.
+  intros f Hf p n H.
+  induction H; simpl; intros.
+  - constructor.
+  - constructor.
+    rewrite <- Hf.
+    apply IHobservable.
+  - now constructor.
+  - now apply observable_parallel_right.
+Qed.
+
+Lemma observable_traverse_inversion:
+  forall f,
+  (forall k n, f (S k) (S n) = S (f k n)) ->
+  (forall k n m, f k n = f k m -> n = m) ->
+  forall p k n,
+  observable (traverse f k p) (f k n) ->
+  observable p n.
+Proof.
+  intros f Hf Hinj p.
+  induction p; intros j m H; simpl in H.
+  - exfalso.
+    inversion H.
+  - dependent destruction H.
+    constructor.
+    apply IHp with (S j).
+    now rewrite Hf.
+  - dependent destruction H.
+    + apply observable_parallel_left.
+      now apply IHp1 with j.
+    + apply observable_parallel_right.
+      now apply IHp2 with j.
+  - dependent destruction H.
+    replace m with k.
+    + constructor.
+    + now apply Hinj with j.
+  - exfalso.
+    inversion H.
+  - exfalso.
+    inversion H.
+Qed.
+
+Lemma lift_fun_shift:
+  forall i k n,
+  lift_fun i (S k) (S n) = S (lift_fun i k n).
+Proof.
+  intros; unfold lift_fun.
+  destruct (le_gt_dec (S k) (S n)) as [ ? | ? ];
+  destruct (le_gt_dec k n) as [ ? | ? ];
+  unfold var, nat_dbVar, id; lia.
+Qed.
+
+Lemma lift_fun_is_injective:
+  forall i k n m,
+  lift_fun i k n = lift_fun i k m -> n = m.
+Proof.
+  intros i k n m; unfold lift_fun.
+  destruct (le_gt_dec k n) as [ ? | ? ];
+  destruct (le_gt_dec k m) as [ ? | ? ];
+  unfold var, nat_dbVar, id; lia.
+Qed.
+
+Lemma switch_bindings_fun:
+  forall k n,
+  inst_fun switch_bindings k n =
+    if Nat.eq_dec n k then
+      S k
+    else if Nat.eq_dec n (S k) then
+      k
+    else
+      n.
+Proof.
+  intros; unfold switch_bindings; simpl.
+  destruct (le_gt_dec k n) as [ ? | ? ].
+  - destruct (Nat.eq_dec n k) as [ ? | ? ].
+    + subst; rewrite Nat.sub_diag; simpl.
+      unfold Substitution.traverse, nat_dbTraverse, lift_fun.
+      destruct (le_gt_dec 0 1) as [ ? | ? ];
+      unfold var, nat_dbVar, id; lia.
+    + destruct (Nat.eq_dec n (S k)) as [ ? | ? ].
+      * subst.
+        replace (S k - k) with 1 by lia; simpl.
+        unfold Substitution.traverse, nat_dbTraverse, lift_fun.
+        destruct (le_gt_dec 0 0) as [ ? | ? ];
+        unfold var, nat_dbVar, id; lia.
+      * replace (n - k) with (S (S (n - k - 2))) by lia; simpl.
+        destruct (n - k - 2); simpl;
+        destruct (le_gt_dec k (n - 2)) as [ ? | ? ];
+        unfold var, nat_dbVar, id; lia.
+  - destruct (Nat.eq_dec n k) as [ ? | ? ]; try lia.
+    destruct (Nat.eq_dec n (S k)) as [ ? | ? ]; try lia.
+    unfold var, nat_dbVar, id; lia.
+Qed.
+
+Lemma switch_bindings_fun_shift:
+  forall k n,
+  inst_fun switch_bindings (S k) (S n) = S (inst_fun switch_bindings k n).
+Proof.
+  intros.
+  do 2 rewrite switch_bindings_fun.
+  destruct (Nat.eq_dec (S n) (S k)) as [ ? | ? ];
+  destruct (Nat.eq_dec n k) as [ ? | ? ];
+  destruct (Nat.eq_dec (S n) (S (S k))) as [ ? | ? ];
+  destruct (Nat.eq_dec n (S k)) as [ ? | ? ];
+  lia.
+Qed.
+
+Lemma switch_bindings_fun_is_injective:
+  forall k n m,
+  inst_fun switch_bindings k n = inst_fun switch_bindings k m -> n = m.
+Proof.
+  intros k n m.
+  do 2 rewrite switch_bindings_fun.
+  destruct (Nat.eq_dec n k) as [ ? | ? ];
+  destruct (Nat.eq_dec n (S k)) as [ ? | ? ];
+  destruct (Nat.eq_dec m k) as [ ? | ? ];
+  destruct (Nat.eq_dec m (S k)) as [ ? | ? ];
+  lia.
+Qed.
+
+Lemma observable_lift:
+  forall q n,
+  observable q n <-> observable (lift 1 0 q) (S n).
+Proof.
+  split; intros.
+  - assert (lift_fun 1 0 n = S n) as Hl.
+    { unfold lift_fun.
+      destruct (le_gt_dec 0 n) as [ ? | ? ];
+      unfold var, nat_dbVar, id; lia. }
+    rewrite <- Hl.
+    unfold lift.
+    apply observable_traverse; auto.
+    apply lift_fun_shift.
+  - assert (lift_fun 1 0 n = S n) as Hl.
+    { unfold lift_fun.
+      destruct (le_gt_dec 0 n) as [ ? | ? ];
+      unfold var, nat_dbVar, id; lia. }
+    apply observable_traverse_inversion with (f := lift_fun 1) (k := 0).
+    + apply lift_fun_shift.
+    + apply lift_fun_is_injective.
+    + rewrite Hl.
+      unfold lift in H.
+      apply H.
+Qed.
+
+Lemma observable_switch_bindings:
+  forall p n,
+  observable p (S (S n)) <-> observable (switch_bindings 0 p) (S (S n)).
+Proof.
+  split; intros.
+  - assert (inst_fun switch_bindings 0 (S (S n)) = S (S n)) as Hs.
+    { rewrite switch_bindings_fun.
+      destruct (Nat.eq_dec (S (S n)) 0) as [ ? | ? ]; try lia.
+      destruct (Nat.eq_dec (S (S n)) 1) as [ ? | ? ]; lia. }
+    rewrite <- Hs.
+    unfold inst_rec.
+    apply observable_traverse; auto.
+    apply switch_bindings_fun_shift.
+  - assert (inst_fun switch_bindings 0 (S (S n)) = S (S n)) as Hs.
+    { rewrite switch_bindings_fun.
+      destruct (Nat.eq_dec (S (S n)) 0) as [ ? | ? ]; try lia.
+      destruct (Nat.eq_dec (S (S n)) 1) as [ ? | ? ]; lia. }
+    apply observable_traverse_inversion with
+      (f := inst_fun switch_bindings) (k := 0).
+    + apply switch_bindings_fun_shift.
+    + apply switch_bindings_fun_is_injective.
+    + rewrite Hs.
+      unfold inst_rec in H.
+      apply H.
+Qed.
+
+Local Opaque lift inst_rec.
 
 Lemma structural_is_barb_preserving:
   forall p q,
@@ -751,12 +1001,12 @@ Proof.
     dependent destruction H.
     do 2 apply observable_restriction.
     (* This works for any injective substitution. *)
-    admit.
+    apply (proj1 (observable_switch_bindings _ _)); assumption.
   - dependent destruction H.
     dependent destruction H.
     do 2 apply observable_restriction.
     (* Same as above. *)
-    admit.
+    now apply observable_switch_bindings.
   - dependent destruction H.
     + dependent destruction H.
       apply observable_restriction.
@@ -764,14 +1014,14 @@ Proof.
     + apply observable_restriction.
       apply observable_parallel_right.
       (* Same as above. *)
-      admit.
+      apply (proj1 (observable_lift _ _)); assumption.
   - dependent destruction H.
     dependent destruction H.
     + apply observable_parallel_left.
       now apply observable_restriction.
     + apply observable_parallel_right.
       (* Same as above. *)
-      admit.
+      now apply observable_lift.
   - dependent destruction H0.
     apply observable_restriction.
     now apply IHstructural.
@@ -800,7 +1050,7 @@ Proof.
   - firstorder.
   - firstorder.
   - firstorder.
-Admitted.
+Qed.
 
 Definition barb: relation term :=
   barbed_congruence step observable apply_context.

@@ -113,6 +113,310 @@ Proof.
   induction x; auto with cps.
 Qed. *)
 
+(* An equivalent presentation of [step] in which the congruence rule above is
+   broken down into one rule for each possible subterm position. This is useful
+   because [step_context] is not directly invertible: the hole context makes it
+   non-structural. *)
+
+Inductive step_alt: env -> relation term :=
+  | step_alt_beta:
+    forall g t e f,
+    step_alt g (application (abstraction t e) f) (subst f 0 e)
+  | step_alt_zeta:
+    forall g e t f,
+    step_alt g (definition e t f) (subst e 0 f)
+  | step_alt_delta:
+    forall g t e n,
+    item (decl_def e t) g n ->
+    step_alt g (bound n) (lift (1 + n) 0 e)
+  | step_alt_pi1:
+    forall g e f t,
+    step_alt g (proj1 (pair e f t)) e
+  | step_alt_pi2:
+    forall g e f t,
+    step_alt g (proj2 (pair e f t)) f
+  | step_alt_tt:
+    forall g t f1 f2,
+    step_alt g (bool_if bool_tt t f1 f2) f1
+  | step_alt_ff:
+    forall g t f1 f2,
+    step_alt g (bool_if bool_ff t f1 f2) f2
+  | step_alt_pi_type:
+    forall g t1 t2 u,
+    step_alt g t1 t2 ->
+    step_alt g (pi t1 u) (pi t2 u)
+  | step_alt_pi_body:
+    forall g t u1 u2,
+    step_alt g u1 u2 ->
+    step_alt g (pi t u1) (pi t u2)
+  | step_alt_abs_type:
+    forall g t1 t2 e,
+    step_alt g t1 t2 ->
+    step_alt g (abstraction t1 e) (abstraction t2 e)
+  | step_alt_abs_body:
+    forall g t e1 e2,
+    step_alt g e1 e2 ->
+    step_alt g (abstraction t e1) (abstraction t e2)
+  | step_alt_app_left:
+    forall g e1 e2 f,
+    step_alt g e1 e2 ->
+    step_alt g (application e1 f) (application e2 f)
+  | step_alt_app_right:
+    forall g e f1 f2,
+    step_alt g f1 f2 ->
+    step_alt g (application e f1) (application e f2)
+  | step_alt_def_val:
+    forall g e1 e2 t f,
+    step_alt g e1 e2 ->
+    step_alt g (definition e1 t f) (definition e2 t f)
+  | step_alt_def_type:
+    forall g e t1 t2 f,
+    step_alt g t1 t2 ->
+    step_alt g (definition e t1 f) (definition e t2 f)
+  | step_alt_def_body:
+    forall g e t f1 f2,
+    step_alt g f1 f2 ->
+    step_alt g (definition e t f1) (definition e t f2)
+  | step_alt_sigma_type:
+    forall g t1 t2 u,
+    step_alt g t1 t2 ->
+    step_alt g (sigma t1 u) (sigma t2 u)
+  | step_alt_sigma_body:
+    forall g t u1 u2,
+    step_alt g u1 u2 ->
+    step_alt g (sigma t u1) (sigma t u2)
+  | step_alt_pair_left:
+    forall g e1 e2 f t,
+    step_alt g e1 e2 ->
+    step_alt g (pair e1 f t) (pair e2 f t)
+  | step_alt_pair_right:
+    forall g e f1 f2 t,
+    step_alt g f1 f2 ->
+    step_alt g (pair e f1 t) (pair e f2 t)
+  | step_alt_pair_type:
+    forall g e f t1 t2,
+    step_alt g t1 t2 ->
+    step_alt g (pair e f t1) (pair e f t2)
+  | step_alt_proj1:
+    forall g e1 e2,
+    step_alt g e1 e2 ->
+    step_alt g (proj1 e1) (proj1 e2)
+  | step_alt_proj2:
+    forall g e1 e2,
+    step_alt g e1 e2 ->
+    step_alt g (proj2 e1) (proj2 e2)
+  | step_alt_if_term:
+    forall g e1 e2 t f1 f2,
+    step_alt g e1 e2 ->
+    step_alt g (bool_if e1 t f1 f2) (bool_if e2 t f1 f2)
+  | step_alt_if_type:
+    forall g e t1 t2 f1 f2,
+    step_alt g t1 t2 ->
+    step_alt g (bool_if e t1 f1 f2) (bool_if e t2 f1 f2)
+  | step_alt_if_then:
+    forall g e t f1 f2 f3,
+    step_alt g f1 f2 ->
+    step_alt g (bool_if e t f1 f3) (bool_if e t f2 f3)
+  | step_alt_if_else:
+    forall g e t f1 f2 f3,
+    step_alt g f2 f3 ->
+    step_alt g (bool_if e t f1 f2) (bool_if e t f1 f3)
+  | step_alt_thunk:
+    forall g t1 t2,
+    step_alt g t1 t2 ->
+    step_alt g (thunk t1) (thunk t2)
+  | step_alt_delay:
+    forall g e1 e2,
+    step_alt g e1 e2 ->
+    step_alt g (delay e1) (delay e2)
+  | step_alt_force:
+    forall g e1 e2,
+    step_alt g e1 e2 ->
+    step_alt g (force e1) (force e2).
+
+Local Hint Constructors step_alt: cps.
+
+Lemma step_alt_context:
+  forall g e1 e2,
+  step_alt g e1 e2 ->
+  forall h: context,
+  step_alt g (h e1) (h e2).
+Proof.
+  intros until h.
+  induction h; simpl; auto with cps.
+Qed.
+
+Local Hint Resolve step_alt_context: cps.
+
+Lemma step_alt_complete:
+  forall g e f,
+  step g e f ->
+  step_alt g e f.
+Proof.
+  induction 1; eauto with cps.
+Qed.
+
+Lemma step_alt_sound:
+  forall g e f,
+  step_alt g e f ->
+  step g e f.
+Proof.
+  induction 1;
+    first
+      [ now constructor
+      | now (eapply step_delta; eauto)
+      | now apply (step_context _ _ _ (context_pi_type context_hole _))
+      | now apply (step_context _ _ _ (context_pi_body _ context_hole))
+      | now apply (step_context _ _ _ (context_abs_type context_hole _))
+      | now apply (step_context _ _ _ (context_abs_body _ context_hole))
+      | now apply (step_context _ _ _ (context_app_left context_hole _))
+      | now apply (step_context _ _ _ (context_app_right _ context_hole))
+      | now apply (step_context _ _ _ (context_def_val context_hole _ _))
+      | now apply (step_context _ _ _ (context_def_type _ context_hole _))
+      | now apply (step_context _ _ _ (context_def_body _ _ context_hole))
+      | now apply (step_context _ _ _ (context_sigma_type context_hole _))
+      | now apply (step_context _ _ _ (context_sigma_body _ context_hole))
+      | now apply (step_context _ _ _ (context_pair_left context_hole _ _))
+      | now apply (step_context _ _ _ (context_pair_right _ context_hole _))
+      | now apply (step_context _ _ _ (context_pair_type _ _ context_hole))
+      | now apply (step_context _ _ _ (context_proj1 context_hole))
+      | now apply (step_context _ _ _ (context_proj2 context_hole))
+      | now apply (step_context _ _ _ (context_if_term context_hole _ _ _))
+      | now apply (step_context _ _ _ (context_if_type _ context_hole _ _))
+      | now apply (step_context _ _ _ (context_if_then _ _ context_hole _))
+      | now apply (step_context _ _ _ (context_if_else _ _ _ context_hole))
+      | now apply (step_context _ _ _ (context_thunk context_hole))
+      | now apply (step_context _ _ _ (context_delay context_hole))
+      | now apply (step_context _ _ _ (context_force context_hole)) ].
+Qed.
+
+
+Lemma step_alt_is_decidable:
+  forall e g,
+  { f | step_alt g e f } + { forall f, ~step_alt g e f }.
+Proof.
+  induction e as
+    [ s
+    | n
+    | t IHt u IHu
+    | t IHt b IHb
+    | b IHb c IHc
+    | b IHb t IHt c IHc
+    | t IHt u IHu
+    | b IHb c IHc t IHt
+    | b IHb
+    | b IHb
+    |
+    |
+    |
+    | b IHb t IHt c1 IHc1 c2 IHc2
+    | t IHt
+    | b IHb
+    | b IHb ]; intros g.
+  (* Case: sort. *)
+  - right; intros y Hy.
+    inversion Hy.
+  (* Case: bound. *)
+  - destruct declaration_existance_is_decidable with g n as [ (b, ?H) | ?H ].
+    + left; exists (lift (1 + n) 0 b).
+      destruct H as (t, ?H).
+      now apply step_alt_delta with t.
+    + right; intros y Hy.
+      inversion Hy; subst.
+      firstorder.
+  (* Case: pi. *)
+  - destruct IHt with g as [ (x, ?H) | ?H ].
+    + left; exists (pi x u); auto with cps.
+    + destruct IHu with g as [ (x, ?H) | ?H ].
+      * left; exists (pi t x); auto with cps.
+      * right; intros y Hy.
+        inversion Hy; subst; firstorder.
+  (* Case: abstraction. *)
+  - destruct IHt with g as [ (x, ?H) | ?H ].
+    + left; exists (abstraction x b); auto with cps.
+    + destruct IHb with g as [ (x, ?H) | ?H ].
+      * left; exists (abstraction t x); auto with cps.
+      * right; intros y Hy.
+        inversion Hy; subst; firstorder.
+  (* Case: application. *)
+  - destruct IHb with g as [ (x, ?H) | ?H ].
+    + left; exists (application x c); auto with cps.
+    + destruct IHc with g as [ (x, ?H) | ?H ].
+      * left; exists (application b x); auto with cps.
+      * destruct b as [ | | | t1 b1 | | | | | | | | | | | | | ];
+          try solve [ right; intros y Hy; inversion Hy; subst; firstorder ].
+        left; exists (subst c 0 b1); auto with cps.
+  (* Case: definition. *)
+  - left; exists (subst b 0 c); auto with cps.
+  (* Case: sigma. *)
+  - destruct IHt with g as [ (x, ?H) | ?H ].
+    + left; exists (sigma x u); auto with cps.
+    + destruct IHu with g as [ (x, ?H) | ?H ].
+      * left; exists (sigma t x); auto with cps.
+      * right; intros y Hy.
+        inversion Hy; subst; firstorder.
+  (* Case: pair. *)
+  - destruct IHb with g as [ (x, ?H) | ?H ].
+    + left; exists (pair x c t); auto with cps.
+    + destruct IHc with g as [ (x, ?H) | ?H ].
+      * left; exists (pair b x t); auto with cps.
+      * destruct IHt with g as [ (x, ?H) | ?H ].
+        -- left; exists (pair b c x); auto with cps.
+        -- right; intros y Hy.
+           inversion Hy; subst; firstorder.
+  (* Case: proj1. *)
+  - destruct IHb with g as [ (x, ?H) | ?H ].
+    + left; exists (proj1 x); auto with cps.
+    + destruct b as [ | | | | | | | p q t1 | | | | | | | | | ];
+        try solve [ right; intros y Hy; inversion Hy; subst; firstorder ].
+      left; exists p; auto with cps.
+  (* Case: proj2. *)
+  - destruct IHb with g as [ (x, ?H) | ?H ].
+    + left; exists (proj2 x); auto with cps.
+    + destruct b as [ | | | | | | | p q t1 | | | | | | | | | ];
+        try solve [ right; intros y Hy; inversion Hy; subst; firstorder ].
+      left; exists q; auto with cps.
+  (* Case: boolean. *)
+  - right; intros y Hy.
+    inversion Hy.
+  (* Case: bool_tt. *)
+  - right; intros y Hy.
+    inversion Hy.
+  (* Case: bool_ff. *)
+  - right; intros y Hy.
+    inversion Hy.
+  (* Case: bool_if. *)
+  - destruct IHb with g as [ (x, ?H) | ?H ].
+    + left; exists (bool_if x t c1 c2); auto with cps.
+    + destruct IHt with g as [ (x, ?H) | ?H ].
+      * left; exists (bool_if b x c1 c2); auto with cps.
+      * destruct IHc1 with g as [ (x, ?H) | ?H ].
+        -- left; exists (bool_if b t x c2); auto with cps.
+        -- destruct IHc2 with g as [ (x, ?H) | ?H ].
+           ++ left; exists (bool_if b t c1 x); auto with cps.
+           ++ destruct b as [ | | | | | | | | | | | | | | | | ];
+                try solve [ right; intros y Hy; inversion Hy; subst;
+                  firstorder ];
+                [ left; exists c1; auto with cps
+                | left; exists c2; auto with cps ].
+  (* Case: thunk. *)
+  - destruct IHt with g as [ (x, ?H) | ?H ].
+    + left; exists (thunk x); auto with cps.
+    + right; intros y Hy.
+      inversion Hy; subst; firstorder.
+  (* Case: delay. *)
+  - destruct IHb with g as [ (x, ?H) | ?H ].
+    + left; exists (delay x); auto with cps.
+    + right; intros y Hy.
+      inversion Hy; subst; firstorder.
+  (* Case: force. *)
+  - destruct IHb with g as [ (x, ?H) | ?H ].
+    + left; exists (force x); auto with cps.
+    + right; intros y Hy.
+      inversion Hy; subst; firstorder.
+Qed.
+
+
 (* Pick a reduct for a term, in an arbitrary order (we prefer call-by-name).
    TODO: fix this! :( *)
 
@@ -120,6 +424,13 @@ Lemma step_is_decidable:
   forall g e,
   { f | step g e f } + { normal (step g) e }.
 Proof with eauto with cps.
+  intros.
+  destruct step_alt_is_decidable with e g as [ (f, ?H) | ?H ].
+  - left; exists f.
+    now apply step_alt_sound.
+  - right; intros y Hy.
+    apply step_alt_complete in Hy.
+    now apply H with y.
   (* intros.
   generalize dependent g.
   induction e; intros.
@@ -244,7 +555,7 @@ Proof with eauto with cps.
     inversion H0.
     subst; rename e into e1.
     now apply H with e2. *) *)
-Admitted.
+Qed.
 
 Definition typing_equivalence: Type :=
   env -> relation term.
@@ -356,6 +667,69 @@ Proof.
   - apply conv_refl.
   - apply conv_refl.
 Qed. *)
+
+(* The lemma [conv_inst] below does NOT hold as stated: the relation [conv] is
+   indexed by an environment [g], and delta reduction may unfold a variable
+   which is defined in [g]; an arbitrary substitution, however, may replace such
+   a variable by anything at all, while keeping [g] fixed. The lemmas below are
+   used to build an explicit counterexample right after it. *)
+
+Lemma step_bool_tt_absurd:
+  forall g e,
+  ~step g bool_tt e.
+Proof.
+  repeat intro.
+  apply step_alt_complete in H.
+  inversion H.
+Qed.
+
+Lemma step_bool_ff_absurd:
+  forall g e,
+  ~step g bool_ff e.
+Proof.
+  repeat intro.
+  apply step_alt_complete in H.
+  inversion H.
+Qed.
+
+Lemma rt_step_bool_tt:
+  forall g f,
+  rt(step g) bool_tt f ->
+  f = bool_tt.
+Proof.
+  intros.
+  apply clos_rt_rt1n in H.
+  destruct H.
+  - reflexivity.
+  - exfalso.
+    now apply step_bool_tt_absurd with g y.
+Qed.
+
+Lemma rt_step_bool_ff:
+  forall g f,
+  rt(step g) bool_ff f ->
+  f = bool_ff.
+Proof.
+  intros.
+  apply clos_rt_rt1n in H.
+  destruct H.
+  - reflexivity.
+  - exfalso.
+    now apply step_bool_ff_absurd with g y.
+Qed.
+
+Lemma conv_bool_ff_tt_absurd:
+  forall g,
+  ~conv g bool_ff bool_tt.
+Proof.
+  intros g ?.
+  inversion H; subst;
+    try (apply rt_step_bool_ff in H0);
+    try (apply rt_step_bool_tt in H1);
+    try discriminate;
+    try congruence.
+Qed.
+
 
 Lemma conv_inst:
   forall g e f,

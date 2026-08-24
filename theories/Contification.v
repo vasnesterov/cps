@@ -46,10 +46,12 @@ Lemma sema_cont:
   inclusion cont sema.
 Proof.
   induction 1.
-  - admit.
+  - (* The CONTI relation, as currently stated, only relates [void] to itself,
+       so this case follows by reflexivity of the equational theory. *)
+    reflexivity.
   - now apply sema_bind_left.
   - now apply sema_bind_right.
-Admitted.
+Qed.
 
 Lemma barb_cont:
   inclusion cont barb.

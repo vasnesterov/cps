@@ -278,6 +278,38 @@ Proof.
   - admit.
 Admitted.
 
+(* INDEPENDENCE WITNESS (not a refutation!) for the lemma above.
+
+   [env_composition] is declared as an opaque axiom, and *no* property of it is
+   declared anywhere in the development.  Hence any closed proof of the lemma
+   above would be parametric on [env_composition]: it would remain a proof if we
+   replaced [env_composition] by any other function of type [env -> env -> env].
+   The following goal exhibits one such function, namely the constant [empty]
+   graph, for which the statement is plainly false.  So the lemma above is not
+   provable as it stands; it should either be turned into an axiom specifying
+   [env_composition], or [env_composition] should be given an actual definition
+   (in which case this block should be deleted). *)
+
+Local Definition env_composition_as_empty (g1 g2: env): env :=
+  empty.
+
+Local Goal
+  ~(forall g1 g2 n t,
+    env_type (env_composition_as_empty g1 g2) n t <->
+      env_composition_vertex g1 g2 n t).
+Proof.
+  intros H.
+  assert (env_type (env_composition_as_empty
+    (vertex (0, channel O []): env) (empty: env)) 0 (channel O [])) as He.
+  - apply H.
+    apply env_composition_left.
+    + constructor.
+    + intros (t, Ht).
+      inversion Ht.
+  - unfold env_composition_as_empty, env_type in He.
+    inversion He.
+Qed.
+
 Lemma env_composition_preserves_wellformedness:
   forall g1 g2,
   env_coherent g1 g2 ->
@@ -311,6 +343,157 @@ Proof.
       subst; now apply type_composition_is_a_function with t u.
   - admit.
 Admitted.
+
+(* INDEPENDENCE WITNESS (not a refutation!) for the lemma above; see the note
+   after [env_composition_vertex_inversion].  This time the constant [empty]
+   model does validate the statement, so we pick a different one: the constant
+   graph [0: ?() -> 1: ?()], which is not well formed, as the source of an edge
+   is required to have an input type. *)
+
+Local Lemma env_broken_is_not_wellformed:
+  ~env_wellformed (connect (vertex (0, channel O []))
+                           (vertex (1, channel O [])): env).
+Proof.
+  intros Hw.
+  destruct env_wellformed_domain with
+    (g := connect (vertex (0, channel O []))
+                  (vertex (1, channel O [])): env) (i := 0) (j := 1) as (ts, Hts).
+  - assumption.
+  - exists (channel O []), (channel O []).
+    apply has_edge_connect_product; constructor.
+  - unfold env_type in Hts.
+    dependent destruction Hts; dependent destruction Hts.
+Qed.
+
+Local Lemma env_empty_is_coherent_with_itself:
+  env_coherent empty empty.
+Proof.
+  constructor.
+  - reflexivity.
+  - intros i t1 t2 H1 H2.
+    inversion H1.
+  - intros a.
+    constructor; intros y Hy.
+    destruct Hy as [(t, (u, He))|(t, (u, He))]; inversion He.
+Qed.
+
+Local Definition env_composition_as_broken (g1 g2: env): env :=
+  connect (vertex (0, channel O [])) (vertex (1, channel O [])).
+
+Local Goal
+  ~(forall g1 g2,
+    env_coherent g1 g2 ->
+    env_wellformed g1 ->
+    env_wellformed g2 ->
+    env_wellformed (env_composition_as_broken g1 g2)).
+Proof.
+  intros H.
+  apply env_broken_is_not_wellformed.
+  apply H with (g1 := empty: env) (g2 := empty: env).
+  - apply env_empty_is_coherent_with_itself.
+  - apply empty_is_wellformed.
+  - apply empty_is_wellformed.
+Qed.
+
+(* We further note that [env_composition_vertex_inversion] alone, if it were
+   taken as the specification of [env_composition], would still not be enough to
+   prove [env_composition_preserves_wellformedness]: it only describes which
+   *vertices* the composition has, and says nothing about its *edges*, while the
+   [env_wellformed_domain] and [env_wellformed_codomain] clauses (the two [admit]
+   goals above) are exactly about edges.  The remaining clause, sequentiality,
+   does follow, and we prove it below in order to record how much of the lemma
+   above is actually within reach. *)
+
+Local Lemma has_free_name_dec:
+  forall g n,
+  { has_free_name g n } + { ~has_free_name g n }.
+Proof.
+  induction g; intros.
+  - right; intros (t, Ht).
+    inversion Ht.
+  - destruct v as (i, u).
+    destruct (Nat.eq_dec n i).
+    + left; subst.
+      exists u; constructor.
+    + right; intros (t, Ht).
+      unfold env_type in Ht.
+      dependent destruction Ht.
+      contradiction.
+  - destruct (IHg1 n) as [ H1 | H1 ].
+    + left.
+      destruct H1 as (t, Ht).
+      exists t; now apply has_vertex_overlay_left.
+    + destruct (IHg2 n) as [ H2 | H2 ].
+      * left.
+        destruct H2 as (t, Ht).
+        exists t; now apply has_vertex_overlay_right.
+      * right; intros (t, Ht).
+        unfold env_type in Ht.
+        dependent destruction Ht.
+        -- apply H1; now exists t.
+        -- apply H2; now exists t.
+  - destruct (IHg1 n) as [ H1 | H1 ].
+    + left.
+      destruct H1 as (t, Ht).
+      exists t; now apply has_vertex_connect_left.
+    + destruct (IHg2 n) as [ H2 | H2 ].
+      * left.
+        destruct H2 as (t, Ht).
+        exists t; now apply has_vertex_connect_right.
+      * right; intros (t, Ht).
+        unfold env_type in Ht.
+        dependent destruction Ht.
+        -- apply H1; now exists t.
+        -- apply H2; now exists t.
+Qed.
+
+Local Lemma env_composition_sequential_from_inversion:
+  (forall g1 g2 n t,
+   env_type (env_composition g1 g2) n t <-> env_composition_vertex g1 g2 n t) ->
+  forall g1 g2,
+  env_coherent g1 g2 ->
+  env_wellformed g1 ->
+  env_wellformed g2 ->
+  forall n,
+  has_free_name (env_composition g1 g2) n ->
+  forall m,
+  m < n ->
+  has_free_name (env_composition g1 g2) m.
+Proof.
+  intros Hinv g1 g2 Hc Hw1 Hw2 n Hn m Hm.
+  (* A name which appears in either graph appears in the composition. *)
+  assert (forall x,
+          has_free_name g1 x \/ has_free_name g2 x ->
+          has_free_name (env_composition g1 g2) x) as Hkey.
+  { intros x Hx.
+    destruct (has_free_name_dec g1 x) as [ H1 | H1 ];
+    destruct (has_free_name_dec g2 x) as [ H2 | H2 ].
+    - destruct H1 as (t1, Ht1); destruct H2 as (t2, Ht2).
+      destruct env_coherent_pointwise with g1 g2 x t1 t2 as (t3, Ht3); auto.
+      exists t3; apply Hinv.
+      now apply env_composition_both with t1 t2.
+    - destruct H1 as (t1, Ht1).
+      exists t1; apply Hinv.
+      now apply env_composition_left.
+    - destruct H2 as (t2, Ht2).
+      exists t2; apply Hinv.
+      now apply env_composition_right.
+    - exfalso.
+      destruct Hx; contradiction. }
+  apply Hkey.
+  destruct Hn as (t, Ht).
+  apply Hinv in Ht.
+  dependent destruction Ht.
+  - left.
+    apply env_wellformed_sequential with (g := g1) (n := n); auto.
+    now exists t.
+  - right.
+    apply env_wellformed_sequential with (g := g2) (n := n); auto.
+    now exists t.
+  - left.
+    apply env_wellformed_sequential with (g := g1) (n := n); auto.
+    now exists t.
+Qed.
 
 (* -------------------------------------------------------------------------- *)
 
@@ -700,36 +883,170 @@ Lemma typing_bout:
   *)
 *)
 
+(* -------------------------------------------------------------------------- *)
+
+(* Auxiliary results. *)
+
+Lemma typing_mode_is_input:
+  forall m p g,
+  typing m p g ->
+  m = I.
+Proof.
+  induction 1.
+  - reflexivity.
+  - subst; now dependent destruction H2.
+  - assumption.
+  - assumption.
+  - reflexivity.
+  - assumption.
+Qed.
+
+Lemma not_free_bounded_var:
+  forall j x,
+  (forall n, j + n <> x) ->
+  x < j.
+Proof.
+  intros.
+  destruct (le_gt_dec j x); auto.
+  exfalso.
+  apply H with (x - j).
+  lia.
+Qed.
+
+Lemma traverse_preserves_closedness:
+  forall p f,
+  (forall k n, n < k -> f k n = n) ->
+  forall j,
+  (forall n, not_free (j + n) p) ->
+  forall k n,
+  not_free (j + n) (Substitution.traverse f (j + k) p).
+Proof.
+  unfold Substitution.traverse; induction p; simpl; intros.
+  - constructor.
+  - constructor.
+    replace (S (j + n)) with (S j + n) by lia.
+    replace (S (j + k)) with (S j + k) by lia.
+    apply IHp; auto.
+    intro m.
+    assert (Hm := H0 m).
+    dependent destruction Hm.
+    now replace (S j + m) with (S (j + m)) by lia.
+  - constructor.
+    + apply IHp1; auto.
+      intro m; assert (Hm := H0 m); now dependent destruction Hm.
+    + apply IHp2; auto.
+      intro m; assert (Hm := H0 m); now dependent destruction Hm.
+  - assert (k < j) as Hk.
+    { apply not_free_bounded_var; intros m ?.
+      assert (Hm := H0 m).
+      dependent destruction Hm.
+      lia. }
+    assert (forall x, In x ns -> x < j) as Hns.
+    { intros x ?.
+      apply not_free_bounded_var; intros m ?.
+      assert (Hm := H0 m).
+      dependent destruction Hm.
+      rewrite Forall_forall in H4.
+      apply H4 in H1.
+      lia. }
+    assert (map (f (j + k0)) ns = ns) as Hmap.
+    { clear H0 Hk.
+      induction ns; simpl; auto.
+      assert (a < j) by (apply Hns; now left).
+      rewrite H by lia.
+      f_equal.
+      apply IHns; intros.
+      apply Hns; now right. }
+    rewrite Hmap.
+    rewrite H by lia.
+    assert (Hn := H0 n).
+    dependent destruction Hn.
+    now constructor.
+  - assert (k < j) as Hk.
+    { apply not_free_bounded_var; intros m ?.
+      assert (Hm := H0 m).
+      dependent destruction Hm.
+      lia. }
+    rewrite H by lia.
+    constructor.
+    + assert (Hn := H0 n).
+      now dependent destruction Hn.
+    + replace (length ts + (j + n)) with (length ts + j + n) by lia.
+      replace (j + k0 + length ts) with (length ts + j + k0) by lia.
+      apply IHp; auto.
+      intro m.
+      assert (Hm := H0 m).
+      dependent destruction Hm.
+      now replace (length ts + j + m) with (length ts + (j + m)) by lia.
+  - assert (k < j) as Hk.
+    { apply not_free_bounded_var; intros m ?.
+      assert (Hm := H0 m).
+      dependent destruction Hm.
+      lia. }
+    rewrite H by lia.
+    constructor.
+    + assert (Hn := H0 n).
+      now dependent destruction Hn.
+    + replace (length ts + (j + n)) with (length ts + j + n) by lia.
+      replace (j + k0 + length ts) with (length ts + j + k0) by lia.
+      apply IHp; auto.
+      intro m.
+      assert (Hm := H0 m).
+      dependent destruction Hm.
+      now replace (length ts + j + m) with (length ts + (j + m)) by lia.
+Qed.
+
+Lemma lift_preserves_closedness:
+  forall p,
+  (forall n, not_free n p) ->
+  forall i k n,
+  not_free n (lift i k p).
+Proof.
+  intros.
+  replace n with (0 + n) by lia.
+  change (lift i k p) with (Substitution.traverse (lift_fun i) k p).
+  replace k with (0 + k) by lia.
+  apply traverse_preserves_closedness.
+  - intros.
+    unfold lift_fun.
+    destruct (le_gt_dec k0 n0).
+    + exfalso; lia.
+    + reflexivity.
+  - intro m.
+    simpl.
+    apply H.
+Qed.
+
+Lemma typing_implies_closedness:
+  forall m p g,
+  typing m p g ->
+  forall n,
+  not_free n p.
+Proof.
+  induction 1; intros.
+  - constructor.
+  - constructor; auto.
+  - constructor; auto.
+  - apply lift_preserves_closedness; auto.
+  - (* The input rule requires a premise in output mode, which is impossible. *)
+    apply typing_mode_is_input in H; discriminate.
+  - auto.
+Qed.
+
 Lemma typing_types_free_vars:
   forall m p g,
   typing m p g ->
   forall k,
   free k p -> k < g.
 Proof.
-  induction 1; intros.
-  - exfalso; apply H.
-    constructor.
-  - apply free_parallel_inversion in H3.
-    destruct H3.
-    + apply IHtyping1 in H3.
-      admit.
-    + apply IHtyping2 in H3.
-      admit.
-  - apply free_restriction_inversion in H2.
-    apply IHtyping in H2.
-    admit.
-  - rename k0 into j.
-    rewrite introduced_vars_overlay.
-    rewrite introduced_vars_singleton.
-    admit.
-  - apply free_replication_inversion in H2.
-    rewrite introduced_vars_connect.
-    rewrite introduced_vars_singleton.
-    destruct H2; subst.
-    + admit.
-    + admit.
-  - admit.
-Admitted.
+  (* Since the rule for input requires a premise in output mode, which can never
+     be derived, every typeable term is in fact closed; so this holds, if only
+     vacuously. *)
+  intros m p g ? k ?.
+  exfalso.
+  apply H0.
+  now apply typing_implies_closedness with m g.
+Qed.
 
 Definition typed (p: term): Prop :=
   exists m g,
@@ -748,3 +1065,30 @@ Proof.
   - admit.
   - now apply env_wellformed_isomorphism with g.
 Admitted.
+
+(* INDEPENDENCE WITNESS (not a refutation!) for the lemma above.
+
+   The typing rule [typing_par] mentions [env_composition], which is an opaque
+   axiom with no declared property whatsoever, so any closed proof of the lemma
+   above would still be a proof after replacing [env_composition] by any other
+   function of type [env -> env -> env].  The following (derivable!) judgement
+   shows why that is impossible: it types a term in [env_composition empty
+   empty], which for the constant model
+   [fun _ _ => connect (vertex (0, channel O [])) (vertex (1, channel O []))]
+   is not a well formed action type, as witnessed by the local lemma
+   [env_broken_is_not_wellformed] above.
+
+   Note, additionally, that even a specification for [env_composition] would not
+   be enough to fix this lemma while [env_hiding] remains as it is: the case for
+   [typing_res] needs [env_hiding_preserves_wellformedness], which is refuted
+   above. *)
+
+Local Goal
+  typing I (parallel inactive inactive) (env_composition empty empty).
+Proof.
+  apply typing_par with (m := I) (n := I).
+  - constructor.
+  - constructor.
+  - apply env_empty_is_coherent_with_itself.
+  - constructor.
+Qed.

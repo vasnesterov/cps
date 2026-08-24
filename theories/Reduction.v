@@ -434,12 +434,99 @@ Qed.
 
 Global Hint Resolve rt_beta_lift: cps.
 
+Lemma jump_to_context_bvars_is_decidable:
+  forall e j n,
+  { exists (h: context) xs, e = h (jump (j + #h) xs) /\ length xs = n } +
+  { ~exists (h: context) xs, e = h (jump (j + #h) xs) /\ length xs = n }.
+Proof.
+  induction e; intros.
+  (* Case: bound. *)
+  - right; intros (h, (xs, (?H, ?H))).
+    destruct h; simpl in H; discriminate.
+  (* Case: type. *)
+  - right; intros (h, (ys, (?H, ?H))).
+    destruct h; simpl in H; discriminate.
+  (* Case: jump. *)
+  - destruct pseudoterm_eq_dec with e (bound j) as [ ?H | ?H ].
+    + destruct Nat.eq_dec with (length xs) n as [ ?H | ?H ].
+      * left; exists context_hole, xs; simpl.
+        rewrite Nat.add_0_r; split; congruence.
+      * right; intros (h, (ys, (?H, ?H))).
+        destruct h; simpl in H1; try discriminate.
+        congruence.
+    + right; intros (h, (ys, (?H, ?H))).
+      destruct h; simpl in H0; try discriminate.
+      rewrite Nat.add_0_r in H0.
+      congruence.
+  (* Case: bind. *)
+  - destruct IHe1 with (S j) n as [ ?H | ?H ].
+    + left.
+      destruct H as (h, (xs, (?H, ?H))).
+      exists (context_left h ts e2), xs; simpl.
+      split; auto.
+      f_equal.
+      rewrite H.
+      do 3 f_equal; lia.
+    + destruct IHe2 with (j + length ts) n as [ ?H | ?H ].
+      * left.
+        destruct H0 as (h, (xs, (?H, ?H))).
+        exists (context_right e1 ts h), xs; simpl.
+        split; auto.
+        f_equal.
+        rewrite H0.
+        do 3 f_equal; lia.
+      * right; intros (h, (xs, (?H, ?H))).
+        destruct h; simpl in H1; try discriminate.
+        --- dependent destruction H1.
+            apply H; exists h, xs.
+            split; auto.
+            do 3 f_equal; lia.
+        --- dependent destruction H1.
+            apply H0; exists h, xs.
+            split; auto.
+            do 3 f_equal; lia.
+Qed.
+
 Lemma beta_is_decidable:
   forall b,
   { normal beta b } + { exists c, beta b c }.
 Proof.
-  admit.
-Admitted.
+  induction b.
+  (* Case: bound. *)
+  - left; do 2 intro.
+    dependent destruction H.
+  (* Case: type. *)
+  - left; do 2 intro.
+    dependent destruction H.
+  (* Case: jump. *)
+  - left; do 2 intro.
+    dependent destruction H.
+  (* Case: bind. *)
+  - destruct jump_to_context_bvars_is_decidable with b1 0 (length ts)
+      as [ ?H | ?H ].
+    + right.
+      destruct H as (h, (xs, (?H, ?H))).
+      exists (bind (h (apply_parameters xs 0
+        (lift (S #h) (length ts) b2))) ts b2).
+      rewrite H.
+      apply beta_ctxjmp; auto.
+    + destruct IHb1 as [ ?H | ?H ].
+      * destruct IHb2 as [ ?H | ?H ].
+        --- left; do 2 intro.
+            dependent destruction H2.
+            +++ apply H; exists h, xs.
+                split; auto.
+            +++ now apply H0 with b3.
+            +++ now apply H1 with c2.
+        --- right.
+            destruct H1 as (c, ?H).
+            exists (bind b1 ts c).
+            now apply beta_bind_right.
+      * right.
+        destruct H0 as (c, ?H).
+        exists (bind c ts b2).
+        now apply beta_bind_left.
+Qed.
 
 (** ** Shrinking reduction. *)
 
@@ -472,9 +559,18 @@ Lemma smol_lift:
   forall i k,
   smol (lift i k a) (lift i k b).
 Proof.
-  (* TODO: There's a similar proof on [Axiomatic.v]! *)
-  admit.
-Admitted.
+  induction 1; intros.
+  - rewrite lift_distributes_over_bind.
+    rewrite remove_closest_binding_and_lift_commute by assumption.
+    apply smol_gc.
+    apply lifting_over_n_preserves_not_free_n; auto with arith.
+  - do 2 rewrite lift_distributes_over_bind.
+    apply smol_bind_left.
+    apply IHsmol.
+  - do 2 rewrite lift_distributes_over_bind.
+    apply smol_bind_right.
+    apply IHsmol.
+Qed.
 
 Global Hint Resolve smol_lift: cps.
 
@@ -485,8 +581,18 @@ Lemma smol_subst:
   smol (subst y k a) (subst y k b).
 Proof.
   (* TODO: There's a similar proof on [Axiomatic.v]! *)
-  admit.
-Admitted.
+  induction 1; intros.
+  - rewrite subst_distributes_over_bind.
+    rewrite remove_closest_binding_and_subst_commute by assumption.
+    apply smol_gc.
+    apply substing_over_n_preserves_not_free_n; auto with arith.
+  - do 2 rewrite subst_distributes_over_bind.
+    apply smol_bind_left.
+    apply IHsmol.
+  - do 2 rewrite subst_distributes_over_bind.
+    apply smol_bind_right.
+    apply IHsmol.
+Qed.
 
 Global Hint Resolve smol_subst: cps.
 
@@ -1147,6 +1253,47 @@ Qed.
 
 Global Hint Resolve conv_head: cps.
 
+Lemma static_context_jump_is_unique:
+  forall h,
+  static h ->
+  forall r,
+  static r ->
+  forall f g xs ys,
+  h (jump f xs) = r (jump g ys) ->
+  h = r /\ f = g /\ xs = ys.
+Proof.
+  induction 1; intros.
+  - dependent destruction H; simpl in H0.
+    + dependent destruction H0; auto.
+    + discriminate.
+  - dependent destruction H0; simpl in H1.
+    + discriminate.
+    + dependent destruction H1.
+      destruct IHstatic with h0 f g xs ys as (?H, (?H, ?H)); auto.
+      subst; auto.
+Qed.
+
+Lemma compose_context_left_is_unique:
+  forall r s h ts c h' ts' c',
+  compose_context r (context_left h ts c) =
+    compose_context s (context_left h' ts' c') ->
+  #h = #h' ->
+  r = s /\ h = h' /\ ts = ts' /\ c = c'.
+Proof.
+  induction r; destruct s; simpl; intros; try discriminate.
+  - dependent destruction H; auto.
+  - dependent destruction H.
+    rewrite compose_context_bvars in H0; simpl in H0; lia.
+  - dependent destruction H.
+    rewrite compose_context_bvars in H0; simpl in H0; lia.
+  - dependent destruction H.
+    destruct IHr with s h ts1 c1 h' ts' c' as (?H, (?H, (?H, ?H))); auto.
+    subst; auto.
+  - dependent destruction H.
+    destruct IHr with s h ts1 c h' ts' c' as (?H, (?H, (?H, ?H))); auto.
+    subst; auto.
+Qed.
+
 Lemma head_is_a_function:
   forall b c1,
   head b c1 ->
@@ -1158,16 +1305,114 @@ Proof.
   dependent destruction H2.
   rename r0 into r', h0 into h'.
   (* This is quite annoying... *)
-  admit.
-Admitted.
+  assert (compose_context r' (context_left h' ts0 c0) (jump #h' xs0) =
+    compose_context r (context_left h ts c) (jump #h xs)) as H5.
+  { do 2 rewrite compose_context_is_sound; simpl; exact x. }
+  destruct static_context_jump_is_unique with
+    (compose_context r' (context_left h' ts0 c0))
+    (compose_context r (context_left h ts c))
+    (bound #h') (bound #h) xs0 xs as (?H, (?H, ?H)).
+  - apply static_compose_context; auto with cps.
+  - apply static_compose_context; auto with cps.
+  - exact H5.
+  - dependent destruction H7.
+    destruct compose_context_left_is_unique with r' r h' ts0 c0 h ts c
+      as (?H, (?H, (?H, ?H))); auto.
+    subst; auto.
+Qed.
+
+Lemma static_jump_to_context_bvars_is_decidable:
+  forall e j n,
+  { exists (h: context) xs,
+      static h /\ e = h (jump (j + #h) xs) /\ length xs = n } +
+  { ~exists (h: context) xs,
+      static h /\ e = h (jump (j + #h) xs) /\ length xs = n }.
+Proof.
+  induction e; intros.
+  (* Case: bound. *)
+  - right; intros (h, (xs, (?H, (?H, ?H)))).
+    destruct h; simpl in H0; discriminate.
+  (* Case: type. *)
+  - right; intros (h, (ys, (?H, (?H, ?H)))).
+    destruct h; simpl in H0; discriminate.
+  (* Case: jump. *)
+  - destruct pseudoterm_eq_dec with e (bound j) as [ ?H | ?H ].
+    + destruct Nat.eq_dec with (length xs) n as [ ?H | ?H ].
+      * left; exists context_hole, xs; simpl.
+        rewrite Nat.add_0_r; repeat split; auto with cps; congruence.
+      * right; intros (h, (ys, (?H, (?H, ?H)))).
+        destruct h; simpl in H2; try discriminate.
+        congruence.
+    + right; intros (h, (ys, (?H, (?H, ?H)))).
+      destruct h; simpl in H1; try discriminate.
+      rewrite Nat.add_0_r in H1.
+      congruence.
+  (* Case: bind. *)
+  - destruct IHe1 with (S j) n as [ ?H | ?H ].
+    + left.
+      destruct H as (h, (xs, (?H, (?H, ?H)))).
+      exists (context_left h ts e2), xs; simpl.
+      repeat split; auto with cps.
+      f_equal.
+      rewrite H0.
+      do 3 f_equal; lia.
+    + right; intros (h, (xs, (?H, (?H, ?H)))).
+      destruct h; simpl in H1; try discriminate.
+      * dependent destruction H1.
+        dependent destruction H0.
+        apply H; exists h, xs.
+        repeat split; auto.
+        do 3 f_equal; lia.
+      * dependent destruction H0.
+Qed.
 
 Lemma head_is_decidable:
   forall b,
   { normal head b } + { exists c, head b c }.
 Proof.
   (* I think I made a mistake when picking the definition for head reduction. *)
-  admit.
-Admitted.
+  induction b.
+  (* Case: bound. *)
+  - left; do 2 intro.
+    dependent destruction H.
+    destruct r; discriminate.
+  (* Case: type. *)
+  - left; do 2 intro.
+    dependent destruction H.
+    destruct r; discriminate.
+  (* Case: jump. *)
+  - left; do 2 intro.
+    dependent destruction H.
+    destruct r; discriminate.
+  (* Case: bind. *)
+  - destruct static_jump_to_context_bvars_is_decidable with b1 0 (length ts)
+      as [ ?H | ?H ].
+    + right.
+      destruct H as (h, (xs, (?H, (?H, ?H)))).
+      exists (bind (h (apply_parameters xs 0
+        (lift (S #h) (length ts) b2))) ts b2).
+      rewrite H0.
+      apply (head_longjmp h context_hole xs ts b2); auto with cps.
+    + destruct IHb1 as [ ?H | ?H ].
+      * left; do 2 intro.
+        dependent destruction H1.
+        destruct r; try discriminate.
+        --- simpl in x.
+            dependent destruction x.
+            apply H; exists h, xs.
+            repeat split; auto.
+        --- simpl in x.
+            dependent destruction x.
+            dependent destruction H2.
+            apply H0 with (r (bind (h (apply_parameters xs 0
+              (lift (S #h) (length ts0) c))) ts0 c)).
+            now apply head_longjmp.
+        --- dependent destruction H2.
+      * right.
+        destruct H0 as (c, ?H).
+        exists (bind c ts b2).
+        now apply head_bind_left.
+Qed.
 
 (** ** Soundness of reduction w.r.t. axiomatic semantics *)
 
@@ -1427,6 +1672,256 @@ Proof.
       apply IHe2.
 Qed.
 
+Lemma not_free_switch_bindings:
+  forall e k,
+  not_free (S k) e ->
+  not_free k (switch_bindings k e).
+Proof.
+  intro e.
+  induction e using pseudoterm_deepind; intros.
+  (* Case: bound. *)
+  - dependent destruction H;
+    rewrite switch_bindings_characterization;
+    destruct (lt_eq_lt_dec n k) as [ [ ?H | ?H ] | ?H ];
+    [ rewrite lift_bound_lt by lia; rewrite subst_bound_lt by lia
+    | rewrite lift_bound_lt by lia; rewrite subst_bound_eq by lia;
+      rewrite lift_bound_ge by lia
+    | rewrite lift_bound_ge by lia; rewrite subst_bound_gt by lia ];
+    constructor; simpl; lia.
+  (* Case: type. *)
+  - dependent destruction H0.
+    sigma; apply not_free_type.
+    induction H; [ simpl; apply not_free_list_nil | ].
+    dependent destruction H0.
+    simpl; apply not_free_list_cons; auto.
+    rewrite traverse_type_length.
+    replace (subst_upn k switch_bindings (type_binder x (length l) + 0) x0)
+      with (switch_bindings (type_binder x (length l) + k) x0) by (now sigma).
+    apply H.
+    now replace (S (type_binder x (length l) + k))
+      with (type_binder x (length l) + S k) by lia.
+  (* Case: jump. *)
+  - dependent destruction H0.
+    rewrite switch_bindings_distributes_over_jump.
+    apply not_free_jump; [ now apply IHe | ].
+    induction H; simpl; [ constructor | ].
+    dependent destruction H1.
+    constructor; auto.
+  (* Case: bind. *)
+  - dependent destruction H0.
+    rewrite switch_bindings_distributes_over_bind.
+    apply not_free_bind.
+    + apply IHe1; assumption.
+    + clear H0_ H0_0; induction H; simpl; [ constructor | ].
+      dependent destruction H0.
+      constructor; auto.
+      simpl in H0 |- *.
+      apply H.
+      rewrite traverse_list_length.
+      now replace (S (length l + k)) with (length l + S k) by lia.
+    + rewrite traverse_list_length.
+      replace (length ts + k) with (k + length ts) by lia.
+      apply IHe2.
+      now replace (S (k + length ts)) with (length ts + S k) by lia.
+Qed.
+
+(* This is the same statement as an anonymous goal in the [Equational.v] file;
+   we restate it here, with a proper name, as we need it below. *)
+
+Lemma remove_binding_switch_bindings_simplification:
+  forall b k,
+  not_free (1 + k) b ->
+  remove_binding k (switch_bindings k b) = remove_binding (1 + k) b.
+Proof.
+  simpl; intros.
+  unfold remove_binding.
+  unfold switch_bindings.
+  sigma.
+  replace (k - k) with 0 by lia; simpl.
+  generalize dependent k.
+  induction b using pseudoterm_deepind; intros.
+  (* Case: bound. *)
+  - destruct (le_gt_dec (1 + k) n).
+    + dependent destruction H.
+      sigma; f_equal; lia.
+    + destruct (le_gt_dec k n).
+      * sigma; f_equal; lia.
+      * now sigma.
+  (* Case: type. *)
+  - dependent destruction H0.
+    sigma; f_equal.
+    induction H.
+    + reflexivity.
+    + dependent destruction H0.
+      simpl; repeat rewrite traverse_type_length.
+      sigma; f_equal; auto.
+      apply H.
+      set (n := type_binder x (length l)).
+      now replace (S (n + k)) with (n + S k) by lia.
+  (* Case: jump. *)
+  - dependent destruction H0.
+    sigma; f_equal.
+    + now eapply IHb.
+    + induction H.
+      * reflexivity.
+      * dependent destruction H1.
+        sigma; f_equal; auto.
+  (* Case: bind. *)
+  - dependent destruction H0.
+    sigma; f_equal.
+    + now apply IHb1.
+    + clear H0_ H0_0.
+      induction H.
+      * reflexivity.
+      * dependent destruction H0.
+        sigma; f_equal; auto.
+        apply H.
+        now replace (S (length l + k)) with (length l + S k) by lia.
+    + apply IHb2.
+      now replace (S (length ts + k)) with (length ts + S k) by lia.
+Qed.
+
+Lemma not_free_right_cycle:
+  forall n e k,
+  not_free (n + k) e ->
+  not_free k (right_cycle n k e).
+Proof.
+  induction n; intros.
+  - rewrite right_cycle_zero_e_equals_e.
+    assumption.
+  - rewrite <- right_cycle_switch_bindings_simplification.
+    apply IHn.
+    replace (n + k) with (k + n) by lia.
+    apply not_free_switch_bindings.
+    now replace (S (k + n)) with (S n + k) by lia.
+Qed.
+
+Lemma subst_switch_bindings_simplification:
+  forall b k,
+  not_free (1 + k) b ->
+  subst (bound 0) k (switch_bindings k b) = subst (bound 0) (1 + k) b.
+Proof.
+  exact remove_binding_switch_bindings_simplification.
+Qed.
+
+Lemma subst_right_cycle_simplification:
+  forall n e k,
+  not_free (n + k) e ->
+  subst (bound 0) k (right_cycle n k e) = subst (bound 0) (n + k) e.
+Proof.
+  induction n; intros.
+  - now rewrite right_cycle_zero_e_equals_e.
+  - rewrite <- right_cycle_switch_bindings_simplification.
+    assert (not_free (n + k) (switch_bindings (k + n) e)) as X.
+    { replace (n + k) with (k + n) by lia.
+      apply not_free_switch_bindings.
+      now replace (S (k + n)) with (S n + k) by lia. }
+    rewrite IHn by assumption.
+    replace (k + n) with (n + k) by lia.
+    rewrite subst_switch_bindings_simplification.
+    + f_equal; lia.
+    + now replace (1 + (n + k)) with (S n + k) by lia.
+Qed.
+
+Lemma context_switch_bindings_behavior:
+  forall h k,
+  context_switch_bindings k h = context_right_cycle 1 k h.
+Proof.
+  induction h; intros; simpl.
+  - reflexivity.
+  - f_equal.
+    apply IHh.
+  - f_equal.
+    apply IHh.
+Qed.
+
+Lemma not_free_list_right_cycle:
+  forall ts n k,
+  not_free_list NEGATION (n + k) ts ->
+  not_free_list NEGATION k (traverse_list (right_cycle n) k ts).
+Proof.
+  induction ts; simpl; intros.
+  - constructor.
+  - dependent destruction H.
+    apply not_free_list_cons; auto.
+    simpl in H |- *.
+    rewrite traverse_list_length.
+    apply not_free_right_cycle.
+    now replace (n + (length ts + k)) with (length ts + (n + k)) by lia.
+Qed.
+
+Lemma not_free_context_right_cycle:
+  forall h n k,
+  not_free_context (n + k) h ->
+  not_free_context k (context_right_cycle n k h).
+Proof.
+  induction h; intros; simpl.
+  - constructor.
+  - dependent destruction H.
+    constructor.
+    + apply IHh.
+      now replace (n + S k) with (S (n + k)) by lia.
+    + now apply not_free_list_right_cycle.
+    + rewrite traverse_list_length.
+      apply not_free_right_cycle.
+      now replace (n + (k + length ts)) with (n + k + length ts) by lia.
+  - dependent destruction H.
+    constructor.
+    + apply not_free_right_cycle.
+      now replace (n + S k) with (S (n + k)) by lia.
+    + now apply not_free_list_right_cycle.
+    + rewrite traverse_list_length.
+      apply IHh.
+      now replace (n + (k + length ts)) with (n + k + length ts) by lia.
+Qed.
+
+Lemma traverse_list_subst_right_cycle_simplification:
+  forall ts n k,
+  not_free_list NEGATION (n + k) ts ->
+  traverse_list (subst (bound 0)) k (traverse_list (right_cycle n) k ts) =
+    traverse_list (subst (bound 0)) (n + k) ts.
+Proof.
+  induction ts; simpl; intros.
+  - reflexivity.
+  - dependent destruction H.
+    simpl in H.
+    do 3 rewrite traverse_list_length.
+    f_equal; auto.
+    replace (length ts + (n + k)) with (n + (length ts + k)) by lia.
+    apply subst_right_cycle_simplification.
+    now replace (n + (length ts + k)) with (length ts + (n + k)) by lia.
+Qed.
+
+Lemma context_subst_right_cycle_simplification:
+  forall h n k,
+  not_free_context (n + k) h ->
+  context_subst (bound 0) k (context_right_cycle n k h) =
+    context_subst (bound 0) (n + k) h.
+Proof.
+  induction h; intros; simpl.
+  - reflexivity.
+  - dependent destruction H.
+    f_equal.
+    + replace (S (n + k)) with (n + S k) by lia.
+      apply IHh.
+      now replace (n + S k) with (S (n + k)) by lia.
+    + now apply traverse_list_subst_right_cycle_simplification.
+    + rewrite traverse_list_length.
+      replace (n + k + length ts) with (n + (k + length ts)) by lia.
+      apply subst_right_cycle_simplification.
+      now replace (n + (k + length ts)) with (n + k + length ts) by lia.
+  - dependent destruction H.
+    f_equal.
+    + replace (S (n + k)) with (n + S k) by lia.
+      apply subst_right_cycle_simplification.
+      now replace (n + S k) with (S (n + k)) by lia.
+    + now apply traverse_list_subst_right_cycle_simplification.
+    + rewrite traverse_list_length.
+      replace (n + k + length ts) with (n + (k + length ts)) by lia.
+      apply IHh.
+      now replace (n + (k + length ts)) with (n + k + length ts) by lia.
+Qed.
+
 Lemma float_free_continuation_into_context:
   forall h a ts c,
   not_free_context 0 h ->
@@ -1454,11 +1949,15 @@ Proof.
         rewrite context_switch_bindings_is_sound.
         apply IHn; eauto.
         --- rewrite context_switch_bindings_depth; lia.
-        --- admit.
+        --- rewrite context_switch_bindings_behavior.
+            apply not_free_context_right_cycle.
+            assumption.
       * apply sema_eq; f_equal.
         rewrite context_switch_bindings_bvars.
         rewrite Nat.add_0_r.
-        rewrite context_remove_binding_switch_bindings_simplification.
+        rewrite context_switch_bindings_behavior.
+        unfold context_remove_binding.
+        rewrite context_subst_right_cycle_simplification by assumption.
         f_equal; f_equal.
         --- apply right_cycle_switch_bindings_simplification.
         --- induction ts; simpl; auto.
@@ -1477,9 +1976,11 @@ Proof.
         rewrite context_right_cycle_is_sound.
         apply IHn; eauto.
         --- rewrite context_right_cycle_depth; lia.
-        --- admit.
+        --- apply not_free_context_right_cycle.
+            now rewrite Nat.add_0_r.
       * apply sema_eq; f_equal.
-        --- admit.
+        --- apply subst_switch_bindings_simplification.
+            assumption.
         --- replace (context_remove_binding 0 (context_right_cycle
               (length ts0) 0 h)) with (context_subst 0 (length ts0) h).
             +++ f_equal; f_equal.
@@ -1495,8 +1996,11 @@ Proof.
                     rewrite traverse_list_length.
                     rewrite lift_lift_simplification; try lia.
                     reflexivity.
-            +++ admit.
-Admitted.
+            +++ unfold context_remove_binding.
+                rewrite context_subst_right_cycle_simplification by
+                  (now rewrite Nat.add_0_r).
+                now rewrite Nat.add_0_r.
+Qed.
 
 (*
   When proving soundness of reduction, we're gonna need to use the (CONTR) rule,

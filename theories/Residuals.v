@@ -632,13 +632,309 @@ Proof.
     admit.
 Admitted.
 
+Lemma redexes_lift_lift_simplification:
+  forall (e: redexes) i j k l,
+  k <= l + j ->
+  l <= k ->
+  lift i k (lift j l e) = lift (i + j) l e.
+Proof.
+  intros; sigma.
+  repeat (progress f_equal; try lia).
+Qed.
+
+Lemma redexes_lift_lift_permutation:
+  forall (e: redexes) i j k l,
+  k <= l ->
+  lift i k (lift j l e) = lift j (i + l) (lift i k e).
+Proof.
+  intros; sigma.
+  repeat (progress f_equal; try lia).
+Qed.
+
+Lemma redexes_lift_distributes_over_apply_parameters:
+  forall (e: redexes) ys i k,
+  lift i k (apply_parameters ys 0 e) =
+    apply_parameters (map (lift i k) ys) 0 (lift i (length ys + k) e).
+Proof.
+  intros.
+  unfold apply_parameters.
+  replace (map (lift i k) ys) with (smap (subst_lift i) k ys) by auto.
+  sigma.
+  repeat (progress f_equal; try lia).
+Qed.
+
+Lemma redexes_lift_distributes_over_jump:
+  forall i k r x xs,
+  lift i k (redexes_jump r x xs) =
+    redexes_jump r (lift i k x) (map (lift i k) xs).
+Proof.
+  intros.
+  now sigma.
+Qed.
+
+Lemma redexes_lift_distributes_over_bind:
+  forall i k b ts c,
+  lift i k (redexes_bind b ts c) =
+    redexes_bind (lift i (S k) b) (traverse_list (lift i) k ts)
+      (lift i (k + length ts) c).
+Proof.
+  intros.
+  sigma; do 3 f_equal.
+  lia.
+Qed.
+
+Local Lemma item_blank_app_rev:
+  forall {T} n (g: list (option T)) k x,
+  item (Some x) (blank n ++ g) k ->
+  n <= k /\ item (Some x) g (k - n).
+Proof.
+  induction n; simpl; intros.
+  - split.
+    + lia.
+    + now rewrite Nat.sub_0_r.
+  - destruct k.
+    + exfalso.
+      inversion H.
+    + inversion_clear H.
+      apply IHn in H0 as (?, ?).
+      split; simpl.
+      * lia.
+      * assumption.
+Qed.
+
+Lemma item_drop:
+  forall {T} i (g: list T) m x,
+  item x (drop i g) m ->
+  item x g (i + m).
+Proof.
+  induction i; simpl; intros.
+  - assumption.
+  - destruct g.
+    + inversion H.
+    + constructor.
+      now apply IHi.
+Qed.
+
+Local Lemma residuals_lift_aux:
+  forall h c1 c2 c3,
+  residuals h c1 c2 c3 ->
+  forall i g p q,
+  h = p ++ drop i g ->
+  length p = length q ->
+  (forall n a c,
+   item (Some (a, c)) p n ->
+   item (Some (a, lift i (a + (length p - S n)) c)) q n) ->
+  residuals (q ++ g)
+    (lift i (length p) c1) (lift i (length p) c2) (lift i (length p) c3).
+Proof.
+  induction 1; intros; subst.
+  - sigma.
+    apply residuals_term.
+  - sigma.
+    constructor.
+  - sigma.
+    constructor.
+  - rename k into n.
+    do 2 rewrite redexes_lift_distributes_over_jump.
+    rewrite redexes_lift_distributes_over_apply_parameters.
+    destruct (le_gt_dec (length p) n).
+    + rewrite redexes_lift_lift_simplification by lia.
+      rewrite lift_bound_ge by lia.
+      rewrite <- (map_length (lift i (length p)) xs).
+      replace (i + S n) with (S (i + n)) by lia.
+      constructor.
+      rewrite map_length.
+      apply item_ignore_head in H; [| lia ].
+      apply item_drop in H.
+      replace (i + n) with (i + (n - length p) + length q) by lia.
+      now apply item_insert_head.
+    + rewrite lift_bound_lt by lia.
+      replace (length xs + length p) with
+        (S n + (length xs + (length p - S n))) by lia.
+      rewrite <- redexes_lift_lift_permutation by lia.
+      rewrite <- (map_length (lift i (length p)) xs).
+      constructor.
+      rewrite map_length.
+      apply item_ignore_tail in H; [| lia ].
+      apply item_insert_tail.
+      now apply H2.
+  - rename p into p0, q into q0, g0 into h.
+    do 3 rewrite redexes_lift_distributes_over_bind.
+    replace (length p0 + length ts) with (length ts + length p0) by lia.
+    constructor.
+    + rewrite traverse_list_length.
+      apply IHresiduals1 with (i := i) (g := h)
+        (p := Some (length ts, c3) :: p0)
+        (q := Some (length ts, lift i (length ts + length p0) c3) :: q0).
+      * reflexivity.
+      * simpl; lia.
+      * intros n a c Hi.
+        dependent destruction Hi.
+        -- simpl.
+           rewrite Nat.sub_0_r.
+           constructor.
+        -- constructor.
+           now apply H3.
+    + rewrite traverse_list_length.
+      rewrite app_assoc.
+      replace (length ts + length p0) with
+        (length (blank (length ts) ++ p0)) by
+        (rewrite app_length, repeat_length; lia).
+      apply IHresiduals2 with (i := i) (g := h).
+      * now rewrite app_assoc.
+      * do 2 rewrite app_length; lia.
+      * intros n a c Hi.
+        apply item_blank_app_rev in Hi as (Hn, Hi).
+        assert (item (Some (a, lift i (a + (length p0 - S (n - length ts))) c))
+          q0 (n - length ts)) as Hq by now apply H3.
+        apply item_insert_head with (xs := blank (length ts)) in Hq.
+        rewrite repeat_length in Hq.
+        replace (n - length ts + length ts) with n in Hq by lia.
+        rewrite app_length, repeat_length.
+        replace (length ts + length p0 - S n) with
+          (length p0 - S (n - length ts)) by lia.
+        assumption.
+Qed.
+
 Lemma residuals_lift:
   forall k i g c1 c2 c3,
   residuals (blank k ++ drop i g) c1 c2 c3 ->
   residuals (blank k ++ g) (lift i k c1) (lift i k c2) (lift i k c3).
 Proof.
-  admit.
-Admitted.
+  intros.
+  replace k with (length (blank k: residuals_env)) at 2 3 4.
+  - apply residuals_lift_aux with (h := blank k ++ drop i g) (p := blank k);
+      auto.
+    intros n a c ?.
+    exfalso.
+    apply item_repeat in H0.
+    discriminate.
+  - apply repeat_length.
+Qed.
+
+Lemma redexes_apply_parameters_lift_commute:
+  forall (c: redexes) xs j l m,
+  l + j <= m ->
+  apply_parameters xs m (lift j l c) =
+    lift j l (apply_parameters xs (m - j) c).
+Proof.
+  intros.
+  unfold apply_parameters; sigma.
+  repeat (progress f_equal; try lia).
+Qed.
+
+Lemma redexes_apply_parameters_lift_absorb:
+  forall (c: redexes) xs j l m,
+  l <= m ->
+  m + length xs <= l + j ->
+  apply_parameters xs m (lift j l c) = lift (j - length xs) l c.
+Proof.
+  intros.
+  unfold apply_parameters; sigma.
+  repeat (progress f_equal; try lia).
+Qed.
+
+Local Lemma residuals_apply_parameters_aux:
+  forall h c1 c2 c3,
+  residuals h c1 c2 c3 ->
+  forall ys p q g,
+  h = p ++ blank (length ys) ++ g ->
+  length p = length q ->
+  (forall n a c,
+   item (Some (a, c)) p n ->
+   item (Some (a, apply_parameters ys (a + (length p - S n)) c)) q n) ->
+  residuals (q ++ g)
+    (apply_parameters ys (length p) c1)
+    (apply_parameters ys (length p) c2)
+    (apply_parameters ys (length p) c3).
+Proof.
+  induction 1; intros; subst.
+  - sigma.
+    apply residuals_term.
+  - sigma.
+    constructor.
+  - sigma.
+    constructor.
+  - rename k into n.
+    do 2 rewrite redexes_apply_parameters_distributes_over_jump.
+    rewrite redexes_apply_parameters_distributes_over_itself.
+    destruct (le_gt_dec (length p) n).
+    + apply item_ignore_head in H; [| lia ].
+      apply item_blank_app_rev in H as (Hge, H).
+      rewrite apply_parameters_bound_gt by lia.
+      rewrite redexes_apply_parameters_lift_absorb by lia.
+      replace (S n - length ys) with (S (n - length ys)) by lia.
+      rewrite <- (map_length (apply_parameters ys (length p)) xs).
+      constructor.
+      rewrite map_length.
+      replace (n - length ys) with
+        (n - length p - length ys + length q) by lia.
+      now apply item_insert_head.
+    + apply item_ignore_tail in H; [| lia ].
+      rewrite apply_parameters_bound_lt by lia.
+      rewrite redexes_apply_parameters_lift_commute by lia.
+      replace (length xs + length p - S n) with
+        (length xs + (length p - S n)) by lia.
+      rewrite <- (map_length (apply_parameters ys (length p)) xs).
+      constructor.
+      rewrite map_length.
+      apply item_insert_tail.
+      now apply H2.
+  - rename p into p0, q into q0, g0 into h.
+    do 3 rewrite redexes_apply_parameters_distributes_over_bind.
+    replace (length p0 + length ts) with (length ts + length p0) by lia.
+    constructor.
+    + rewrite traverse_list_length.
+      apply IHresiduals1 with (ys := ys) (g := h)
+        (p := Some (length ts, c3) :: p0)
+        (q := Some (length ts,
+           apply_parameters ys (length ts + length p0) c3) :: q0).
+      * reflexivity.
+      * simpl; lia.
+      * intros n a c Hi.
+        dependent destruction Hi.
+        -- simpl.
+           rewrite Nat.sub_0_r.
+           constructor.
+        -- constructor.
+           now apply H3.
+    + rewrite traverse_list_length.
+      rewrite app_assoc.
+      replace (length ts + length p0) with
+        (length (blank (length ts) ++ p0)) by
+        (rewrite app_length, repeat_length; lia).
+      apply IHresiduals2 with (ys := ys) (g := h).
+      * now rewrite app_assoc.
+      * do 2 rewrite app_length; lia.
+      * intros n a c Hi.
+        apply item_blank_app_rev in Hi as (Hn, Hi).
+        assert (item (Some (a,
+          apply_parameters ys (a + (length p0 - S (n - length ts))) c))
+          q0 (n - length ts)) as Hq by now apply H3.
+        apply item_insert_head with (xs := blank (length ts)) in Hq.
+        rewrite repeat_length in Hq.
+        replace (n - length ts + length ts) with n in Hq by lia.
+        rewrite app_length, repeat_length.
+        replace (length ts + length p0 - S n) with
+          (length p0 - S (n - length ts)) by lia.
+        assumption.
+Qed.
+
+(* The general statement of [residuals_apply_parameters] above is false (see
+   the notes); this is the k = 0 instance, which is the only one used. *)
+
+Lemma residuals_apply_parameters_zero:
+  forall ys g c1 c2 c3,
+  residuals (blank (length ys) ++ g) c1 c2 c3 ->
+  residuals g (apply_parameters ys 0 c1)
+    (apply_parameters ys 0 c2) (apply_parameters ys 0 c3).
+Proof.
+  intros.
+  apply residuals_apply_parameters_aux with
+    (h := blank (length ys) ++ g) (p := []) (q := []); auto.
+  intros n a c ?.
+  inversion H0.
+Qed.
 
 (* -------------------------------------------------------------------------- *)
 
@@ -891,6 +1187,76 @@ Qed.
 
 Global Hint Resolve residuals_compatible: cps.
 
+Local Lemma residuals_env_subsumption_skip:
+  forall (g h: residuals_env),
+  (forall k n c, item (Some (n, c)) g k -> exists c', item (Some (n, c')) h k) ->
+  forall a k n c,
+  item (Some (n, c)) (blank a ++ g) k ->
+  exists c', item (Some (n, c')) (blank a ++ h) k.
+Proof.
+  intros.
+  apply item_blank_app_rev in H0 as (?, ?).
+  apply H in H1 as (c', ?).
+  exists c'.
+  apply item_insert_head with (xs := blank a) in H1.
+  rewrite repeat_length in H1.
+  now replace (k - a + a) with k in H1 by lia.
+Qed.
+
+(* This is the corrected version of [generalized_regularity_preservation]
+   below: the original statement is false (see the refutation right after it),
+   because nothing ties the environment [h] that justifies the marks in [a] to
+   the environment [g]. *)
+
+Lemma generalized_regularity_preservation_fixed:
+  forall g a b c,
+  residuals g a b c ->
+  forall h r s,
+  residuals h r a s ->
+  (forall k n d, item (Some (n, d)) h k -> exists d', item (Some (n, d')) g k) ->
+  forall q,
+  sanity g g q ->
+  exists d, residuals q c c d.
+Proof.
+  induction 1; intros.
+  - dependent destruction H.
+    eauto with cps.
+  - dependent destruction H.
+    eauto with cps.
+  - dependent destruction H.
+    + eauto with cps.
+    + destruct (H0 _ _ _ H) as (d', ?).
+      edestruct residuals_sanity as (d, ?, ?); eauto.
+      eexists.
+      constructor.
+      eassumption.
+  - clear H0.
+    edestruct residuals_sanity as (d, ?, ?); eauto.
+    apply residuals_lift in H0.
+    apply residuals_apply_parameters_zero in H0.
+    eexists.
+    eassumption.
+  - dependent destruction H1.
+    edestruct IHresiduals2 as (c6, ?).
+    + eassumption.
+    + intros.
+      eapply residuals_env_subsumption_skip; eauto.
+    + apply sanity_skip.
+      eassumption.
+    + edestruct IHresiduals1 as (b6, ?).
+      * eassumption.
+      * intros k n d Hi.
+        dependent destruction Hi.
+        -- eexists.
+           constructor.
+        -- destruct (H2 _ _ _ Hi) as (d', ?).
+           eexists.
+           constructor.
+           eassumption.
+      * constructor; eauto.
+      * eauto with cps.
+Qed.
+
 Local Lemma generalized_regularity_preservation:
   forall g a b c,
   residuals g a b c ->
@@ -1060,14 +1426,74 @@ Qed.
 
 Global Hint Resolve residuals_zero_marks: cps.
 
+Lemma redexes_count_redexes_traverse:
+  forall c f k,
+  redexes_count (redexes_traverse f k c) = redexes_count c.
+Proof.
+  induction c; simpl; intros.
+  - apply redexes_count_mark.
+  - reflexivity.
+  - reflexivity.
+  - now rewrite IHc1, IHc2.
+Qed.
+
+Lemma redexes_count_lift:
+  forall (c: redexes) i k,
+  redexes_count (lift i k c) = redexes_count c.
+Proof.
+  intros.
+  exact (redexes_count_redexes_traverse c (lift_fun i) k).
+Qed.
+
+Lemma redexes_count_apply_parameters:
+  forall (c: redexes) xs k,
+  redexes_count (apply_parameters xs k c) = redexes_count c.
+Proof.
+  intros.
+  exact (redexes_count_redexes_traverse c (inst_fun (apply_parameters xs)) k).
+Qed.
+
+Local Lemma residuals_no_marks_aux:
+  forall g r s t,
+  residuals g r s t ->
+  (forall k a c, item (Some (a, c)) g k -> redexes_count c = 0) ->
+  redexes_count r = 0 ->
+  redexes_count t = 0.
+Proof.
+  induction 1; simpl; intros.
+  - reflexivity.
+  - reflexivity.
+  - assumption.
+  - rewrite redexes_count_apply_parameters.
+    rewrite redexes_count_lift.
+    eapply H0; eauto.
+  - assert (redexes_count c3 = 0).
+    + apply IHresiduals2.
+      * intros n a d ?.
+        apply item_blank_app_rev in H3 as (?, ?).
+        eapply H1; eauto.
+      * lia.
+    + assert (redexes_count b3 = 0).
+      * apply IHresiduals1.
+        -- intros n a d ?.
+           dependent destruction H4.
+           ++ assumption.
+           ++ eapply H1; eauto.
+        -- lia.
+      * lia.
+Qed.
+
 Lemma residuals_unmarked_preserve_no_marks:
   forall r s t,
   residuals [] r s t ->
   redexes_count r = 0 ->
   redexes_count t = 0.
 Proof.
-  admit.
-Admitted.
+  intros.
+  eapply residuals_no_marks_aux; eauto.
+  intros k a c ?.
+  inversion H1.
+Qed.
 
 Global Hint Resolve residuals_unmarked_preserve_no_marks: cps.
 
@@ -1211,6 +1637,53 @@ Proof.
 Qed.
 
 Global Hint Resolve compatible_subset: cps.
+
+(* This is the corrected version of [generalized_regular_subset] below: the
+   original statement quantifies over an arbitrary [h], which is false (see the
+   refutation above [regular_subset]). *)
+
+Lemma generalized_regular_subset_fixed:
+  forall s r,
+  subset s r ->
+  forall g a b,
+  residuals g a r b ->
+  forall h,
+  (forall k n c, item (Some (n, c)) g k -> exists c', item (Some (n, c')) h k) ->
+  exists c, residuals h a s c.
+Proof.
+  induction 1; intros.
+  - dependent destruction H.
+    eauto with cps.
+  - dependent destruction H.
+    eauto with cps.
+  - dependent destruction H.
+    eauto with cps.
+  - dependent destruction H.
+    destruct r.
+    + destruct (H0 _ _ _ H) as (c', ?).
+      eexists.
+      constructor.
+      eassumption.
+    + eexists.
+      constructor.
+  - dependent destruction H1.
+    edestruct IHsubset2 with (h := blank (length ts) ++ h) as (c5, ?).
+    + eassumption.
+    + intros.
+      eapply residuals_env_subsumption_skip; eauto.
+    + edestruct IHsubset1 with (h := Some (length ts, c5) :: h) as (b5, ?).
+      * eassumption.
+      * intros k n c Hi.
+        dependent destruction Hi.
+        -- eexists.
+           constructor.
+        -- destruct (H2 _ _ _ Hi) as (c', ?).
+           eexists.
+           constructor.
+           eassumption.
+      * eexists.
+        constructor; eassumption.
+Qed.
 
 Local Lemma generalized_regular_subset:
   forall s r,
