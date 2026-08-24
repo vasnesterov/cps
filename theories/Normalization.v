@@ -473,6 +473,51 @@ Proof.
         eassumption.
 Admitted.
 
+(* TODO: this is already proved in [TypeSystem.v], but the compiled interface
+   in this development is currently out of date and doesn't export it yet; so we
+   simply restate it here (without using the [sigma] rewriting database). *)
+
+Local Lemma local_simple_types_ignore_switch_bindings:
+  forall t,
+  simple t ->
+  forall k,
+  switch_bindings k t = t.
+Proof.
+  intros.
+  assert (forall i j, lift i j t = t) as H1.
+  - intros.
+    assert (traverse_list (lift i) j [t] = [t]) as H1.
+    + apply simple_env_ignores_lift.
+      now constructor.
+    + unfold traverse_list in H1; simpl in H1.
+      congruence.
+  - assert (forall y j, subst y j t = t) as H2.
+    + intros.
+      assert (traverse_list (subst y) j [t] = [t]) as H2.
+      * apply simple_env_ignores_subst.
+        now constructor.
+      * unfold traverse_list in H2; simpl in H2.
+        congruence.
+    + rewrite switch_bindings_characterization.
+      now rewrite H1, H2.
+Qed.
+
+Local Lemma local_simple_env_ignores_switch_bindings:
+  forall ts,
+  valid_env ts ->
+  forall k,
+  traverse_list switch_bindings k ts = ts.
+Proof.
+  induction 1; simpl; intros.
+  - reflexivity.
+  - unfold traverse_list; simpl.
+    fold (traverse_list switch_bindings k l).
+    f_equal.
+    + now apply local_simple_types_ignore_switch_bindings.
+    + apply IHForall.
+Qed.
+
+
 Section Reducibility.
 
   Variable g: env.
@@ -890,7 +935,8 @@ Section Reducibility.
           rewrite Nat.add_comm in H2.
           rewrite switch_bindings_is_involutive in H2.
           (* TODO: there's something about this in [TypeSystem.v]... *)
-          replace (traverse_list switch_bindings n ts) with ts in H2 by admit.
+          replace (traverse_list switch_bindings n ts) with ts in H2 by
+            (symmetry; now apply local_simple_env_ignores_switch_bindings).
           assumption.
           apply IH.
           assumption.
@@ -1141,6 +1187,204 @@ Proof.
     reflexivity.
 Qed.
 
+(* -------------------------------------------------------------------------- *)
+
+(* The contraction rule, as stated in the [reducibility] record above, may only
+   be applied at the very beginning of the environment. The following technical
+   de Bruijn lemmas allow us to generalize it to an arbitrary position in the
+   environment, and then to derive a substitution lemma for variables, which is
+   what we need in order to apply the parameters of a jump. *)
+
+Lemma subst_switch_bindings_simplification:
+  forall n k (e: pseudoterm),
+  subst (bound n) (S k) (switch_bindings k e) = subst (bound (S n)) k e.
+Proof.
+  intros.
+  rewrite switch_bindings_characterization.
+  replace (S k) with (k + 1) by lia.
+  rewrite subst_addition_distributes_over_itself.
+  rewrite (subst_bound_eq (bound n) 1 1 eq_refl).
+  rewrite lift_bound_ge by lia.
+  rewrite subst_lift_simplification by lia.
+  rewrite lift_zero_e_equals_e.
+  reflexivity.
+Qed.
+
+Lemma subst_bound_one_twice:
+  forall k (e: pseudoterm),
+  subst (bound 1) k (subst (bound 1) k e) =
+    subst (bound 0) k (subst (bound 1) (S k) e).
+Proof.
+  intros.
+  rewrite <- (Nat.add_0_r k) at 1.
+  rewrite subst_addition_distributes_over_itself.
+  rewrite subst_bound_gt by lia.
+  now rewrite Nat.add_0_r.
+Qed.
+
+Lemma subst_switch_bindings_commute:
+  forall k (e: pseudoterm),
+  subst (bound 0) k (switch_bindings (S k) e) =
+    switch_bindings k (subst (bound 1) k e).
+Proof.
+  intros.
+  rewrite (switch_bindings_characterization k).
+  replace (2 + k) with (k + 2) by lia.
+  rewrite lift_addition_distributes_over_subst.
+  rewrite lift_bound_lt by lia.
+  rewrite subst_bound_one_twice.
+  rewrite (switch_bindings_characterization (S k)).
+  replace (S (k + 2)) with (2 + S k) by lia.
+  reflexivity.
+Qed.
+
+Lemma switch_bindings_contraction_simplification:
+  forall k (e: pseudoterm),
+  switch_bindings k
+    (subst (bound 0) k (switch_bindings (S k) (switch_bindings k e))) =
+      subst (bound 0) (S k) e.
+Proof.
+  intros.
+  rewrite subst_switch_bindings_commute.
+  rewrite switch_bindings_is_involutive.
+  rewrite <- (subst_switch_bindings_simplification 0 k (switch_bindings k e)).
+  now rewrite switch_bindings_is_involutive.
+Qed.
+
+Lemma valid_env_item:
+  forall y g n,
+  item y g n ->
+  valid_env g ->
+  simple y.
+Proof.
+  induction 1; intros.
+  - dependent destruction H.
+    assumption.
+  - dependent destruction H0.
+    now apply IHitem.
+Qed.
+
+(* Contraction, at an arbitrary position of the environment. *)
+
+Lemma L_contraction_at:
+  forall ps y g,
+  valid_env ps ->
+  simple y ->
+  valid_env g ->
+  forall e,
+  L (ps ++ y :: y :: g) e ->
+  L (ps ++ y :: g) (subst (bound 0) (length ps) e).
+Proof.
+  intros ps.
+  induction ps using rev_ind; intros.
+  - simpl in H2 |- *.
+    apply reducibility_contraction with (y :: y :: g).
+    + apply L_is_reducible.
+      now repeat constructor.
+    + now repeat constructor.
+    + constructor.
+    + assumption.
+  - rename x into a.
+    apply Forall_app in H as (Hps, Ha1).
+    assert (simple a) as Ha by (now dependent destruction Ha1).
+    rewrite <- app_assoc in H2; simpl in H2.
+    assert (L (ps ++ y :: a :: y :: g) (switch_bindings (length ps) e)) as S1.
+    { apply reducibility_exchange with (h := ps ++ a :: y :: y :: g)
+        (n := length ps).
+      - apply L_is_reducible.
+        apply Forall_app; split; auto;
+          repeat constructor; auto.
+      - apply Forall_app; split; auto;
+          repeat constructor; auto.
+      - replace (length ps) with (length ps + 0) by lia.
+        apply switch_app.
+        constructor.
+      - assumption. }
+    assert (L (ps ++ y :: y :: a :: g)
+      (switch_bindings (S (length ps)) (switch_bindings (length ps) e))) as S2.
+    { apply reducibility_exchange with (h := ps ++ y :: a :: y :: g)
+        (n := S (length ps)).
+      - apply L_is_reducible.
+        apply Forall_app; split; auto;
+          repeat constructor; auto.
+      - apply Forall_app; split; auto;
+          repeat constructor; auto.
+      - replace (S (length ps)) with (length ps + 1) by lia.
+        apply switch_app.
+        constructor.
+        constructor.
+      - assumption. }
+    apply IHps with (y := y) (g := a :: g) in S2; auto.
+    assert (L (ps ++ a :: y :: g) (switch_bindings (length ps)
+        (subst (bound 0) (length ps)
+          (switch_bindings (S (length ps)) (switch_bindings (length ps) e)))))
+        as S3.
+      { apply reducibility_exchange with (h := ps ++ y :: a :: g)
+          (n := length ps).
+        - apply L_is_reducible.
+          apply Forall_app; split; auto;
+            repeat constructor; auto.
+        - apply Forall_app; split; auto;
+          repeat constructor; auto.
+        - replace (length ps) with (length ps + 0) by lia.
+          apply switch_app.
+          constructor.
+        - assumption. }
+      rewrite switch_bindings_contraction_simplification in S3.
+      rewrite <- app_assoc; simpl.
+      rewrite app_length; simpl.
+      now replace (length ps + 1) with (S (length ps)) by lia.
+Qed.
+
+(* Substitution of a variable, at an arbitrary position of the environment. *)
+
+Lemma L_subst_bound:
+  forall y g n,
+  item y g n ->
+  valid_env g ->
+  forall ps e,
+  valid_env ps ->
+  L (ps ++ y :: g) e ->
+  L (ps ++ g) (subst (bound n) (length ps) e).
+Proof.
+  induction 1; intros.
+  - dependent destruction H.
+    now apply L_contraction_at.
+  - rename car into a, cdr into h.
+    dependent destruction H0.
+    assert (simple y) as Hy by (now apply valid_env_item with h n).
+    assert (L (ps ++ a :: y :: h) (switch_bindings (length ps) e)) as S1.
+    { apply reducibility_exchange with (h := ps ++ y :: a :: h)
+        (n := length ps).
+      - apply L_is_reducible.
+        apply Forall_app; split; auto;
+          repeat constructor; auto.
+      - apply Forall_app; split; auto;
+          repeat constructor; auto.
+      - replace (length ps) with (length ps + 0) by lia.
+        apply switch_app.
+        constructor.
+      - assumption. }
+    replace (ps ++ a :: y :: h) with ((ps ++ [a]) ++ y :: h) in S1
+      by now rewrite <- app_assoc.
+    apply IHitem in S1; auto.
+    + rewrite <- app_assoc in S1; simpl in S1.
+      rewrite app_length in S1; simpl in S1.
+      replace (length ps + 1) with (S (length ps)) in S1 by lia.
+      now rewrite subst_switch_bindings_simplification in S1.
+    + apply Forall_app; split; auto.
+Qed.
+
+Lemma typing_simple_is_bound:
+  forall g x t,
+  typing g x t ->
+  simple t ->
+  exists2 n, x = bound n & item t g n.
+Proof.
+  destruct 1; intros;
+  [ now exists n | exfalso; inversion H1 .. ].
+Qed.
+
 Lemma L_apply_parameters:
   forall ts xs g,
   Forall2 (typing g) xs ts ->
@@ -1160,10 +1404,12 @@ Proof.
     do 2 rewrite <- app_assoc in IHForall2.
     apply IHForall2 in H5; simpl in H5.
     + rewrite app_length, Nat.add_comm in H5; simpl in H5.
-      admit.
+      apply typing_simple_is_bound in H as (n, ?, ?); auto.
+      subst x.
+      now apply L_subst_bound with (y := y).
     + apply Forall_app; split; auto.
     + assumption.
-Admitted.
+Qed.
 
 Local Lemma fundamental_technical2:
   forall ts g1 g2 xs c,
