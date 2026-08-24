@@ -554,6 +554,154 @@ Qed.
 
 Global Hint Resolve sema_right_cycle: cps.
 
+Local Lemma float_not_free_switch_bindings:
+  forall e k,
+  not_free (S k) e ->
+  not_free k (switch_bindings k e).
+Proof.
+  intro e.
+  induction e using pseudoterm_deepind; intros.
+  (* Case: bound. *)
+  - dependent destruction H;
+    rewrite switch_bindings_characterization;
+    destruct (lt_eq_lt_dec n k) as [ [ ?H | ?H ] | ?H ];
+    [ rewrite lift_bound_lt by lia; rewrite subst_bound_lt by lia
+    | rewrite lift_bound_lt by lia; rewrite subst_bound_eq by lia;
+      rewrite lift_bound_ge by lia
+    | rewrite lift_bound_ge by lia; rewrite subst_bound_gt by lia ];
+    constructor; simpl; lia.
+  (* Case: type. *)
+  - dependent destruction H0.
+    sigma; apply not_free_type.
+    induction H; [ simpl; apply not_free_list_nil | ].
+    dependent destruction H0.
+    simpl; apply not_free_list_cons; auto.
+    rewrite traverse_type_length.
+    replace (subst_upn k switch_bindings (type_binder x (length l) + 0) x0)
+      with (switch_bindings (type_binder x (length l) + k) x0) by (now sigma).
+    apply H.
+    now replace (S (type_binder x (length l) + k))
+      with (type_binder x (length l) + S k) by lia.
+  (* Case: jump. *)
+  - dependent destruction H0.
+    rewrite switch_bindings_distributes_over_jump.
+    apply not_free_jump; [ now apply IHe | ].
+    induction H; simpl; [ constructor | ].
+    dependent destruction H1.
+    constructor; auto.
+  (* Case: bind. *)
+  - dependent destruction H0.
+    rewrite switch_bindings_distributes_over_bind.
+    apply not_free_bind.
+    + apply IHe1; assumption.
+    + clear H0_ H0_0; induction H; simpl; [ constructor | ].
+      dependent destruction H0.
+      constructor; auto.
+      simpl in H0 |- *.
+      apply H.
+      rewrite traverse_list_length.
+      now replace (S (length l + k)) with (length l + S k) by lia.
+    + rewrite traverse_list_length.
+      replace (length ts + k) with (k + length ts) by lia.
+      apply IHe2.
+      now replace (S (k + length ts)) with (length ts + S k) by lia.
+Qed.
+
+Local Lemma float_remove_binding_switch_bindings_simplification:
+  forall b k,
+  not_free (1 + k) b ->
+  remove_binding k (switch_bindings k b) = remove_binding (1 + k) b.
+Proof.
+  simpl; intros.
+  unfold remove_binding.
+  unfold switch_bindings.
+  sigma.
+  replace (k - k) with 0 by lia; simpl.
+  generalize dependent k.
+  induction b using pseudoterm_deepind; intros.
+  (* Case: bound. *)
+  - destruct (le_gt_dec (1 + k) n).
+    + dependent destruction H.
+      sigma; f_equal; lia.
+    + destruct (le_gt_dec k n).
+      * sigma; f_equal; lia.
+      * now sigma.
+  (* Case: type. *)
+  - dependent destruction H0.
+    sigma; f_equal.
+    induction H.
+    + reflexivity.
+    + dependent destruction H0.
+      simpl; repeat rewrite traverse_type_length.
+      sigma; f_equal; auto.
+      apply H.
+      set (n := type_binder x (length l)).
+      now replace (S (n + k)) with (n + S k) by lia.
+  (* Case: jump. *)
+  - dependent destruction H0.
+    sigma; f_equal.
+    + now eapply IHb.
+    + induction H.
+      * reflexivity.
+      * dependent destruction H1.
+        sigma; f_equal; auto.
+  (* Case: bind. *)
+  - dependent destruction H0.
+    sigma; f_equal.
+    + now apply IHb1.
+    + clear H0_ H0_0.
+      induction H.
+      * reflexivity.
+      * dependent destruction H0.
+        sigma; f_equal; auto.
+        apply H.
+        now replace (S (length l + k)) with (length l + S k) by lia.
+    + apply IHb2.
+      now replace (S (length ts + k)) with (length ts + S k) by lia.
+Qed.
+
+Local Lemma float_subst_switch_bindings_simplification:
+  forall b k,
+  not_free (1 + k) b ->
+  subst (bound 0) k (switch_bindings k b) = subst (bound 0) (1 + k) b.
+Proof.
+  exact float_remove_binding_switch_bindings_simplification.
+Qed.
+
+Local Lemma float_not_free_right_cycle:
+  forall n e k,
+  not_free (n + k) e ->
+  not_free k (right_cycle n k e).
+Proof.
+  induction n; intros.
+  - rewrite right_cycle_zero_e_equals_e.
+    assumption.
+  - rewrite <- right_cycle_switch_bindings_simplification.
+    apply IHn.
+    replace (n + k) with (k + n) by lia.
+    apply float_not_free_switch_bindings.
+    now replace (S (k + n)) with (S n + k) by lia.
+Qed.
+
+Local Lemma float_subst_right_cycle_simplification:
+  forall n e k,
+  not_free (n + k) e ->
+  subst (bound 0) k (right_cycle n k e) = subst (bound 0) (n + k) e.
+Proof.
+  induction n; intros.
+  - now rewrite right_cycle_zero_e_equals_e.
+  - rewrite <- right_cycle_switch_bindings_simplification.
+    assert (not_free (n + k) (switch_bindings (k + n) e)) as X.
+    { replace (n + k) with (k + n) by lia.
+      apply float_not_free_switch_bindings.
+      now replace (S (k + n)) with (S n + k) by lia. }
+    rewrite IHn by assumption.
+    replace (k + n) with (n + k) by lia.
+    rewrite float_subst_switch_bindings_simplification.
+    + f_equal; lia.
+    + now replace (1 + (n + k)) with (S n + k) by lia.
+Qed.
+
 Local Goal
   forall m a k,
   not_free (k + a) m ->
@@ -561,8 +709,12 @@ Local Goal
     remove_binding k (right_cycle a k m).
 Proof.
   (* This theorem is true, we'll need it in the following. *)
-  admit.
-Admitted.
+  intros.
+  replace (k + a) with (a + k) in * by lia.
+  unfold remove_binding.
+  symmetry.
+  now apply float_subst_right_cycle_simplification.
+Qed.
 
 Lemma sema_float_left:
   FLOAT_LEFT sema.
@@ -572,9 +724,13 @@ Proof.
   - apply sema_distr; auto.
   - apply sema_bind_right.
     apply sema_axiom; apply axiom_gc_helper.
-    + admit.
-    + admit.
-Admitted.
+    + unfold remove_binding.
+      rewrite float_subst_right_cycle_simplification by
+        (rewrite Nat.add_0_r; assumption).
+      now rewrite Nat.add_0_r.
+    + apply float_not_free_right_cycle.
+      rewrite Nat.add_0_r; assumption.
+Qed.
 
 Lemma sema_float_right:
   FLOAT_RIGHT sema.
@@ -584,8 +740,8 @@ Proof.
   - apply sema_distr; auto.
   - apply sema_bind_left.
     apply sema_gc.
-    admit.
-Admitted.
+    now apply float_not_free_switch_bindings.
+Qed.
 
 (* TODO: you know what to do here.
 

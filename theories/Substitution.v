@@ -350,22 +350,133 @@ Section DeBruijn.
       now rewrite sigma_bvar_simpl by lia.
   Qed.
 
+  (* Composing two liftings, when the second one happens entirely below the
+     region introduced by the first one, is the same as a single lifting. *)
+  Local Lemma sigma_lift_lift_simpl:
+    forall i j k (y: Y),
+    k <= j ->
+    traverse (lift_fun i) k (traverse (lift_fun j) 0 y) =
+      traverse (lift_fun (i + j)) 0 y.
+  Proof.
+    intros.
+    transitivity (traverse (lift_fun i) k
+      (traverse (fun m n => lift_fun j (m - k) n) k y)).
+    - f_equal.
+      apply traverse_ext; intros.
+      replace (l + k - k) with (l + 0) by lia.
+      reflexivity.
+    - rewrite traverse_fun.
+      apply traverse_ext; intros.
+      replace (l + k - k) with l by lia.
+      destruct (le_gt_dec l n).
+      + replace (lift_fun j l n) with (var (j + n): Y) by
+          (unfold lift_fun; now simplify decidable cases).
+        rewrite traverse_var.
+        unfold lift_fun; simplify decidable cases.
+        f_equal; lia.
+      + replace (lift_fun j l n) with (var n: Y) by
+          (unfold lift_fun; now simplify decidable cases).
+        rewrite traverse_var.
+        unfold lift_fun; simplify decidable cases.
+        reflexivity.
+  Qed.
+
+  (* If a substitution commutes with a lifting at the level of variables, then
+     it commutes with it at the level of terms, in any syntax. *)
+  Local Lemma sigma_lift_inst_reduce:
+    forall (Z: Type) (tZY: @dbTraverse Z Y) (HZ: @dbTraverseLaws Z Y vY tZY tYY),
+    forall (s: @substitution Y) i k j,
+    k <= j ->
+    (forall k' j' n,
+       k' <= j' ->
+       k' <= n ->
+       traverse (lift_fun i) k' (inst_fun s j' n) = inst_fun s (i + j') (i + n)) ->
+    forall z: Z,
+    @traverse Z Y tZY (lift_fun i) k (@traverse Z Y tZY (inst_fun s) j z) =
+      @traverse Z Y tZY (inst_fun s) (i + j) (@traverse Z Y tZY (lift_fun i) k z).
+  Proof.
+    intros Z tZY HZ s i k j Hkj Hpt z.
+    transitivity (@traverse Z Y tZY (lift_fun i) k
+      (@traverse Z Y tZY (fun m n => inst_fun s (m + (j - k)) n) k z)).
+    { f_equal.
+      apply (@traverse_ext Z Y vY tZY tYY HZ); intros l n.
+      replace (l + k + (j - k)) with (l + j) by lia.
+      reflexivity. }
+    transitivity (@traverse Z Y tZY (fun m n => inst_fun s (m + (i + j - k)) n) k
+      (@traverse Z Y tZY (lift_fun i) k z)).
+    2:{ apply (@traverse_ext Z Y vY tZY tYY HZ); intros l n.
+        replace (l + k + (i + j - k)) with (l + (i + j)) by lia.
+        reflexivity. }
+    do 2 rewrite (@traverse_fun Z Y vY tZY tYY HZ).
+    apply (@traverse_ext Z Y vY tZY tYY HZ); intros l n.
+    replace (l + k + (j - k)) with (l + j) by lia.
+    destruct (le_gt_dec (l + k) n).
+    - replace (lift_fun i (l + k) n) with (var (i + n): Y) by
+        (unfold lift_fun; now simplify decidable cases).
+      rewrite traverse_var.
+      replace (l + k + (i + j - k)) with (i + (l + j)) by lia.
+      apply Hpt; lia.
+    - replace (lift_fun i (l + k) n) with (var n: Y) by
+        (unfold lift_fun; now simplify decidable cases).
+      rewrite traverse_var.
+      rewrite sigma_bvar_simpl with (k := l + j) by lia.
+      rewrite traverse_var.
+      unfold lift_fun; simplify decidable cases.
+      symmetry; apply sigma_bvar_simpl; lia.
+  Qed.
+
+  (* Liftings commute with substitutions, at the level of variables. *)
+  Local Lemma sigma_lift_inst_fun_commute:
+    forall s i k j n,
+    k <= j ->
+    k <= n ->
+    traverse (lift_fun i) k (inst_fun s j n) = inst_fun s (i + j) (i + n).
+  Proof.
+    intros s i.
+    induction s as [ | q | ys s IHs | s1 IHs1 s2 IHs2 | q s IHs ];
+      intros k j n Hkj Hkn; simpl.
+    (* Case: subst_ids. *)
+    - destruct (le_gt_dec j n); simplify decidable cases;
+        rewrite traverse_var; unfold lift_fun;
+        simplify decidable cases; reflexivity.
+    (* Case: subst_lift. *)
+    - destruct (le_gt_dec j n); simplify decidable cases;
+        rewrite traverse_var; unfold lift_fun;
+        simplify decidable cases; f_equal; lia.
+    (* Case: subst_app. *)
+    - destruct (le_gt_dec j n); simplify decidable cases.
+      + replace (i + n - (i + j)) with (n - j) by lia.
+        destruct (nth_error ys (n - j)) eqn:?.
+        * apply sigma_lift_lift_simpl; lia.
+        * apply nth_error_None in Heqo.
+          replace (i + n - length ys) with (i + (n - length ys)) by lia.
+          apply IHs; lia.
+      + rewrite traverse_var; unfold lift_fun.
+        simplify decidable cases; reflexivity.
+    (* Case: subst_comp. *)
+    - destruct (le_gt_dec j n); simplify decidable cases.
+      + rewrite (@sigma_lift_inst_reduce Y tYY tYYLaws s2 i k j Hkj IHs2).
+        f_equal.
+        apply IHs1; lia.
+      + rewrite traverse_var; unfold lift_fun.
+        simplify decidable cases; reflexivity.
+    (* Case: subst_upn. *)
+    - destruct (le_gt_dec j n); simplify decidable cases.
+      + replace (q + (i + j)) with (i + (q + j)) by lia.
+        apply IHs; lia.
+      + rewrite traverse_var; unfold lift_fun.
+        simplify decidable cases; reflexivity.
+  Qed.
+
   Local Lemma sigma_lift_inst_commute:
     forall s i k j x,
     k <= j ->
     subst_lift i k (s j x) = s (i + j) (subst_lift i k x).
   Proof.
-    induction s; simpl; intros.
-    - now do 2 rewrite sigma_ids_simpl.
-    - rename i into i1, i0 into i2.
-      admit.
-    - admit.
-    - do 2 rewrite sigma_inst_comp.
-      now rewrite IHs2, IHs1.
-    - do 2 rewrite sigma_upn_simpl.
-      rewrite IHs by lia.
-      f_equal; lia.
-  Admitted.
+    intros.
+    apply (@sigma_lift_inst_reduce X tXY tXYLaws s i k j H).
+    intros; now apply sigma_lift_inst_fun_commute.
+  Qed.
 
 End DeBruijn.
 
@@ -589,6 +700,157 @@ Section Sigma.
     - now rewrite sigma_bvar_simpl by lia.
   Qed.
 
+  (* In order to check that two substitutions are equivalent, it is enough to
+     check that they act in the same way over free variables. *)
+  Local Lemma subst_equiv_intro:
+    forall s t: @substitution Y,
+    (forall (v: dbVar Y) (T: dbTraverse Y Y),
+     @dbVarLaws Y v T ->
+     @dbTraverseLaws Y Y v T T ->
+     forall k n,
+     k <= n ->
+     @inst_fun Y v T s k n = @inst_fun Y v T t k n) ->
+    s ~ t.
+  Proof.
+    clear vY tYY tXY vYLaws tYYLaws tXYLaws.
+    intros s t H Z v tZ T vL tZL tL k x.
+    apply traverse_ext; intros l n.
+    destruct (le_gt_dec (l + k) n).
+    - now apply H.
+    - rewrite sigma_bvar_simpl by lia.
+      now rewrite sigma_bvar_simpl by lia.
+  Qed.
+
+  (* Simplification lemmas for [inst_fun], usable at any instance. *)
+
+  Local Lemma sigma_inst_fun_lift:
+    forall (v: dbVar Y) (T: dbTraverse Y Y) i k n,
+    k <= n ->
+    @inst_fun Y v T (subst_lift i) k n = @var Y v (i + n).
+  Proof.
+    intros; simpl.
+    now simplify decidable cases.
+  Qed.
+
+  Local Lemma sigma_inst_fun_app:
+    forall (v: dbVar Y) (T: dbTraverse Y Y) ys t k n,
+    k <= n ->
+    @inst_fun Y v T (subst_app ys t) k n =
+      match nth_error ys (n - k) with
+      | Some y => @traverse Y Y T (@lift_fun Y v k) 0 y
+      | None => @inst_fun Y v T t k (n - length ys)
+      end.
+  Proof.
+    intros; simpl.
+    now simplify decidable cases.
+  Qed.
+
+  Local Lemma sigma_inst_fun_comp:
+    forall (v: dbVar Y) (T: dbTraverse Y Y) s t k n,
+    k <= n ->
+    @inst_fun Y v T (subst_comp s t) k n =
+      @traverse Y Y T (@inst_fun Y v T t) k (@inst_fun Y v T s k n).
+  Proof.
+    intros; simpl.
+    now simplify decidable cases.
+  Qed.
+
+  Local Lemma sigma_inst_fun_upn:
+    forall (v: dbVar Y) (T: dbTraverse Y Y) i s k n,
+    k <= n ->
+    @inst_fun Y v T (subst_upn i s) k n = @inst_fun Y v T s (i + k) n.
+  Proof.
+    intros; simpl.
+    now simplify decidable cases.
+  Qed.
+
+  (* Applying a [subst_app] on top of a lifting which skips over the whole list
+     simply drops the list. *)
+  Local Lemma sigma_app_lift_absorb:
+    forall (v: dbVar Y) (T: dbTraverse Y Y),
+    @dbVarLaws Y v T ->
+    @dbTraverseLaws Y Y v T T ->
+    forall ys (t: @substitution Y) k (w: Y),
+    @traverse Y Y T (@inst_fun Y v T (subst_app ys t)) k
+      (@traverse Y Y T (@lift_fun Y v (length ys)) k w) =
+    @traverse Y Y T (@inst_fun Y v T t) k w.
+  Proof.
+    intros v T vL TL ys t k w.
+    rewrite (@traverse_fun Y Y v T T TL).
+    apply (@traverse_ext Y Y v T T TL); intros l p.
+    destruct (le_gt_dec (l + k) p).
+    - replace (@lift_fun Y v (length ys) (l + k) p)
+        with (@var Y v (length ys + p)) by
+        (unfold lift_fun; now simplify decidable cases).
+      rewrite traverse_var.
+      rewrite sigma_inst_fun_app by lia.
+      replace (nth_error ys (length ys + p - (l + k))) with (@None Y) by
+        (symmetry; apply nth_error_None; lia).
+      f_equal; lia.
+    - replace (@lift_fun Y v (length ys) (l + k) p) with (@var Y v p) by
+        (unfold lift_fun; now simplify decidable cases).
+      rewrite traverse_var.
+      rewrite sigma_bvar_simpl by lia.
+      symmetry; apply sigma_bvar_simpl; lia.
+  Qed.
+
+  (* Concatenation of two [subst_app]s (this is [subst_AppApp], which we need
+     to have available already at this point). *)
+  Local Lemma sigma_app_app:
+    forall s xs ys,
+    subst_app xs (subst_app ys s) ~ subst_app (xs ++ ys) s.
+  Proof.
+    intros.
+    apply subst_equiv_intro; intros v T vL TL k n Hkn; simpl.
+    simplify decidable cases.
+    destruct (le_gt_dec (length xs) (n - k)).
+    - replace (nth_error xs (n - k)) with (@None Y) by
+        (symmetry; apply nth_error_None; lia).
+      rewrite nth_error_app2 by lia.
+      replace (n - k - length xs) with (n - length xs - k) by lia.
+      simplify decidable cases.
+      rewrite app_length.
+      replace (n - length xs - length ys) with (n - (length xs + length ys))
+        by lia.
+      reflexivity.
+    - rewrite nth_error_app1 by lia.
+      destruct (nth_error xs (n - k)) eqn:?.
+      + reflexivity.
+      + apply nth_error_None in Heqo; lia.
+  Qed.
+
+  (* This is [subst_LiftApp], which we need to have available already at this
+     point in order to derive [subst_LiftEnv]. *)
+  Local Lemma sigma_lift_app:
+    forall n s ys t,
+    n >= length ys ->
+    subst_comp (subst_upn n s) (subst_app ys t) ~
+      subst_app ys (subst_comp (subst_upn (n - length ys) s) t).
+  Proof.
+    intros.
+    apply subst_equiv_intro; intros v T vL TL k m Hkm.
+    rewrite sigma_inst_fun_comp by lia.
+    rewrite sigma_inst_fun_upn by lia.
+    rewrite sigma_inst_fun_app by lia.
+    destruct (le_gt_dec (length ys) (m - k)).
+    - replace (nth_error ys (m - k)) with (@None Y) by
+        (symmetry; apply nth_error_None; lia).
+      rewrite sigma_inst_fun_comp by lia.
+      rewrite sigma_inst_fun_upn by lia.
+      rewrite <- (sigma_app_lift_absorb vL TL ys t k
+        (@inst_fun Y v T s (n - length ys + k) (m - length ys))).
+      f_equal.
+      rewrite (@sigma_lift_inst_fun_commute Y v T vL TL s (length ys) k
+        (n - length ys + k) (m - length ys)) by lia.
+      f_equal; lia.
+    - rewrite (@sigma_bvar_simpl Y v T s (n + k) m) by lia.
+      rewrite traverse_var.
+      rewrite sigma_inst_fun_app by lia.
+      destruct (nth_error ys (m - k)) eqn:?.
+      + reflexivity.
+      + apply nth_error_None in Heqo; lia.
+  Qed.
+
   (* VarShift: (0, S) ~ I *)
   Lemma subst_VarShift:
     forall n i,
@@ -606,8 +868,16 @@ Section Sigma.
     subst_comp (subst_lift i) (subst_app (y :: ys) s) ~
       subst_comp (subst_lift (i - 1)) (subst_app ys s).
   Proof.
-    admit.
-  Admitted.
+    intros.
+    apply subst_equiv_intro; intros v T vL TL k n Hkn; simpl.
+    simplify decidable cases.
+    do 2 rewrite traverse_var.
+    simplify decidable cases.
+    replace (i + n - k) with (S (i - 1 + n - k)) by lia.
+    simpl.
+    replace (i + n - S (length ys)) with (i - 1 + n - length ys) by lia.
+    reflexivity.
+  Qed.
 
   (* New rule! Generalizes ShiftCons... *)
   Lemma subst_ShiftApp:
@@ -616,32 +886,44 @@ Section Sigma.
     subst_comp (subst_lift i) (subst_app ys s) ~
       subst_comp (subst_lift (i - length ys)) s.
   Proof.
-    admit.
-  Admitted.
+    intros.
+    apply subst_equiv_intro; intros v T vL TL k n Hkn; simpl.
+    simplify decidable cases.
+    do 2 rewrite traverse_var.
+    simplify decidable cases.
+    replace (nth_error ys (i + n - k)) with (@None Y) by
+      (symmetry; apply nth_error_None; lia).
+    f_equal; lia.
+  Qed.
 
   (* IdL: I o s ~ s *)
   Lemma subst_IdL:
     forall s,
     subst_comp subst_ids s ~ s.
   Proof.
-    admit.
-  Admitted.
+    clear vY tYY tXY vYLaws tYYLaws tXYLaws; repeat intro.
+    rewrite sigma_inst_comp by auto.
+    now rewrite sigma_ids_simpl by auto.
+  Qed.
 
   (* IdR: s o I ~ s *)
   Lemma subst_IdR:
     forall s,
     subst_comp s subst_ids ~ s.
   Proof.
-    admit.
-  Admitted.
+    clear vY tYY tXY vYLaws tYYLaws tXYLaws; repeat intro.
+    rewrite sigma_inst_comp by auto.
+    now rewrite sigma_ids_simpl by auto.
+  Qed.
 
   (* AssEnv: (s o t) o u ~ s o (t o u) *)
   Lemma subst_AssEnv:
     forall s t u,
     subst_comp (subst_comp s t) u ~ subst_comp s (subst_comp t u).
   Proof.
-    admit.
-  Admitted.
+    clear vY tYY tXY vYLaws tYYLaws tXYLaws; repeat intro.
+    now repeat rewrite sigma_inst_comp.
+  Qed.
 
   (* MapEnv: (y, s) o t ~ (y[t], s o t) *)
   Lemma subst_MapEnv:
@@ -671,8 +953,16 @@ Section Sigma.
     subst_comp (subst_lift i) (subst_upn j s) ~
       subst_comp (subst_lift (i - j)) (subst_comp s (subst_lift j)).
   Proof.
-    admit.
-  Admitted.
+    intros.
+    apply subst_equiv_intro; intros v T vL TL k n Hkn; simpl.
+    simplify decidable cases.
+    do 2 rewrite traverse_var.
+    simplify decidable cases.
+    transitivity (@inst_fun Y v T s (j + k) (j + (i - j + n))).
+    - f_equal; lia.
+    - symmetry.
+      apply (@sigma_lift_inst_fun_commute Y v T vL TL s j k k (i - j + n)); lia.
+  Qed.
 
   Lemma subst_ShiftLift1B:
     forall i j s,
@@ -680,8 +970,16 @@ Section Sigma.
     subst_comp (subst_lift i) (subst_upn j s) ~
       subst_comp (subst_upn (j - i) s) (subst_lift i).
   Proof.
-    admit.
-  Admitted.
+    intros.
+    apply subst_equiv_intro; intros v T vL TL k n Hkn; simpl.
+    simplify decidable cases.
+    rewrite traverse_var.
+    simplify decidable cases.
+    transitivity (@inst_fun Y v T s (i + (j - i + k)) (i + n)).
+    - f_equal; lia.
+    - symmetry.
+      apply (@sigma_lift_inst_fun_commute Y v T vL TL s i k (j - i + k) n); lia.
+  Qed.
 
   (* ShiftLift2: S o (U(s) o t) ~ s o S o t, variants A and B *)
   Lemma subst_ShiftLift2A:
@@ -691,8 +989,13 @@ Section Sigma.
       subst_comp (subst_lift (i - j)) (subst_comp s
         (subst_comp (subst_lift j) t)).
   Proof.
-    admit.
-  Admitted.
+    intros.
+    rewrite <- subst_AssEnv.
+    rewrite subst_ShiftLift1A by lia.
+    rewrite subst_AssEnv.
+    rewrite subst_AssEnv.
+    reflexivity.
+  Qed.
 
   Lemma subst_ShiftLift2B:
     forall i j s t,
@@ -700,8 +1003,12 @@ Section Sigma.
     subst_comp (subst_lift i) (subst_comp (subst_upn j s) t) ~
       subst_comp (subst_upn (j - i) s) (subst_comp (subst_lift i) t).
   Proof.
-    admit.
-  Admitted.
+    intros.
+    rewrite <- subst_AssEnv.
+    rewrite subst_ShiftLift1B by lia.
+    rewrite subst_AssEnv.
+    reflexivity.
+  Qed.
 
   (* Lift1: U(s) o U(t) ~ U(s o t), variants A and B *)
   Lemma subst_Lift1A:
@@ -710,8 +1017,12 @@ Section Sigma.
     subst_comp (subst_upn k s) (subst_upn j t) ~
       subst_upn j (subst_comp (subst_upn (k - j) s) t).
   Proof.
-    admit.
-  Admitted.
+    clear vY tYY tXY vYLaws tYYLaws tXYLaws; repeat intro.
+    do 8 (try (rewrite sigma_inst_comp by auto);
+          try (rewrite sigma_upn_simpl by auto)).
+    replace (k0 + j + (k - j)) with (k0 + k) by lia.
+    reflexivity.
+  Qed.
 
   Lemma subst_Lift1B:
     forall s t k j,
@@ -719,8 +1030,12 @@ Section Sigma.
     subst_comp (subst_upn k s) (subst_upn j t) ~
       subst_upn k (subst_comp s (subst_upn (j - k) t)).
   Proof.
-    admit.
-  Admitted.
+    clear vY tYY tXY vYLaws tYYLaws tXYLaws; repeat intro.
+    do 8 (try (rewrite sigma_inst_comp by auto);
+          try (rewrite sigma_upn_simpl by auto)).
+    replace (k0 + k + (j - k)) with (k0 + j) by lia.
+    reflexivity.
+  Qed.
 
   (* Lift2: U(s) o (U(t) o u) ~ U(s o t) o u, variants A and B *)
   Lemma subst_Lift2A:
@@ -729,8 +1044,12 @@ Section Sigma.
     subst_comp (subst_upn k s) (subst_comp (subst_upn j t) u) ~
       subst_comp (subst_upn j (subst_comp (subst_upn (k - j) s) t)) u.
   Proof.
-    admit.
-  Admitted.
+    clear vY tYY tXY vYLaws tYYLaws tXYLaws; repeat intro.
+    do 8 (try (rewrite sigma_inst_comp by auto);
+          try (rewrite sigma_upn_simpl by auto)).
+    replace (k0 + j + (k - j)) with (k0 + k) by lia.
+    reflexivity.
+  Qed.
 
   Lemma subst_Lift2B:
     forall s t u k j,
@@ -738,8 +1057,12 @@ Section Sigma.
     subst_comp (subst_upn k s) (subst_comp (subst_upn j t) u) ~
       subst_comp (subst_upn k (subst_comp s (subst_upn (j - k) t))) u.
   Proof.
-    admit.
-  Admitted.
+    clear vY tYY tXY vYLaws tYYLaws tXYLaws; repeat intro.
+    do 8 (try (rewrite sigma_inst_comp by auto);
+          try (rewrite sigma_upn_simpl by auto)).
+    replace (k0 + k + (j - k)) with (k0 + j) by lia.
+    reflexivity.
+  Qed.
 
   (* LiftEnv: U(s) o (y, t) ~ (y, s o t) *)
   Lemma subst_LiftEnv:
@@ -749,8 +1072,13 @@ Section Sigma.
     subst_comp (subst_upn n s) (subst_app (y :: ys) t) ~
       subst_app [y] (subst_comp (subst_upn (n - 1) s) (subst_app ys t)).
   Proof.
-    admit.
-  Admitted.
+    intros.
+    change (y :: ys) with ([y] ++ ys).
+    rewrite <- sigma_app_app.
+    rewrite sigma_lift_app by (simpl; lia).
+    simpl length.
+    reflexivity.
+  Qed.
 
   (* New rule! Hmm... *)
   Lemma subst_LiftApp:
@@ -759,8 +1087,8 @@ Section Sigma.
     subst_comp (subst_upn n s) (subst_app ys t) ~
       subst_app ys (subst_comp (subst_upn (n - length ys) s) t).
   Proof.
-    admit.
-  Admitted.
+    now apply sigma_lift_app.
+  Qed.
 
   (* New rule! Hmm... *)
   Lemma subst_LiftApp2:
@@ -769,48 +1097,66 @@ Section Sigma.
     subst_comp (subst_upn n s) (subst_app (ys ++ zs) t) ~
       subst_app ys (subst_comp (subst_upn (n - length ys) s) (subst_app zs t)).
   Proof.
-    admit.
-  Admitted.
+    intros.
+    rewrite <- sigma_app_app.
+    rewrite subst_LiftApp by lia.
+    reflexivity.
+  Qed.
 
   (* LiftId: U(I) ~ I *)
   Lemma subst_LiftId:
     forall i,
     subst_upn i subst_ids ~ subst_ids.
   Proof.
-    admit.
-  Admitted.
+    clear vY tYY tXY vYLaws tYYLaws tXYLaws; repeat intro.
+    rewrite sigma_upn_simpl by auto.
+    now do 2 rewrite sigma_ids_simpl by auto.
+  Qed.
 
   (* ShiftShift (additional!): S^i o S^j = S^(i + j) *)
   Lemma subst_ShiftShift:
     forall i j,
     subst_comp (subst_lift i) (subst_lift j) ~ subst_lift (i + j).
   Proof.
-    admit.
-  Admitted.
+    intros.
+    apply subst_equiv_intro; intros v T vL TL k n Hkn; simpl.
+    simplify decidable cases.
+    rewrite traverse_var.
+    simplify decidable cases.
+    f_equal; lia.
+  Qed.
 
   (* LiftLift (additional!): U^i(U^j(s)) = U^(i+j)(s) *)
   Lemma subst_LiftLift:
     forall i j s,
     subst_upn i (subst_upn j s) ~ subst_upn (i + j) s.
   Proof.
-    admit.
-  Admitted.
+    clear vY tYY tXY vYLaws tYYLaws tXYLaws; repeat intro.
+    do 3 rewrite sigma_upn_simpl by auto.
+    f_equal; lia.
+  Qed.
 
   (* New rule! *)
   Lemma subst_AppNil:
     forall s,
     subst_app [] s ~ s.
   Proof.
-    admit.
-  Admitted.
+    clear vY tYY tXY vYLaws tYYLaws tXYLaws; repeat intro.
+    apply traverse_ext; intros l n.
+    simpl.
+    destruct (le_gt_dec (l + k) n).
+    - rewrite Nat.sub_0_r.
+      now destruct (n - (l + k)).
+    - symmetry; apply sigma_bvar_simpl; lia.
+  Qed.
 
   (* New rule! *)
   Lemma subst_AppApp:
     forall s xs ys,
     subst_app xs (subst_app ys s) ~ subst_app (xs ++ ys) s.
   Proof.
-    admit.
-  Admitted.
+    now apply sigma_app_app.
+  Qed.
 
   (* ---------------------------------------------------------------------- *)
 
