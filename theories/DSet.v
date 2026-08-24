@@ -242,6 +242,58 @@ Section DSet.
     dset_family G ->
     Prop.
 
+  (* NOTE (independence of the obligations below).
+
+     [dset_family_equiv] is declared right above as an opaque [Axiom], of type
+     [forall G, dset_family G -> dset_family G -> Prop], and it is constrained
+     nowhere in the development (it appears only in [dset_family_setoid], just
+     below).  Hence the three [Next Obligation]s of [dset_family_setoid] --
+     reflexivity, symmetry and transitivity of [dset_family_equiv G] -- are
+     independent of the theory: they are not derivable, but they are not false
+     either.  The two interpretations of the axiom witnessing this are
+     machine-checked here.
+
+     Model A ("everything is equal"): read [dset_family_equiv] as the total
+     relation.  All three obligations then hold. *)
+
+  Local Goal
+    forall G: dset,
+    let E := fun (_ _: dset_family G) => True in
+    (forall x, E x x) /\
+    (forall x y, E x y -> E y x) /\
+    (forall x y z, E x y -> E y z -> E x z).
+  Proof.
+    firstorder.
+  Qed.
+
+  (* Model B ("nothing is equal"): read [dset_family_equiv] as the empty
+     relation.  Reflexivity then fails, because [dset_family G] is inhabited
+     for every [G: dset]: the constant family is one of its elements. *)
+
+  Program Definition dset_family_const (G: dset): dset_family G :=
+    existT _ (fun _: G => G) {| setoid_transport x y H := setoid_map_id |}.
+
+  Next Obligation of dset_family_const.
+    reflexivity.
+  Qed.
+
+  Next Obligation of dset_family_const.
+    reflexivity.
+  Qed.
+
+  Next Obligation of dset_family_const.
+    reflexivity.
+  Qed.
+
+  Local Goal
+    forall G: dset,
+    let E := fun (_ _: dset_family G) => False in
+    ~ (forall x, E x x).
+  Proof.
+    intros G E H.
+    exact (H (dset_family_const G)).
+  Qed.
+
   Program Definition dset_family_setoid (G: dset): Setoid := {|
     setoid_carrier := dset_family G;
     setoid_equiv := dset_family_equiv G

@@ -581,6 +581,195 @@ Proof.
 Admitted.
 
 (* -------------------------------------------------------------------------- *)
+(* The lemma [beta_lift] above is FALSE AS STATED.
+
+   Pulling a beta redex out of an evaluation context is a commuting conversion,
+   and, in a dependently typed setting, this does not preserve typing: moving
+   the argument of an outer application inside of the abstraction means that it
+   has to be typed in a context where the bound variable is still abstract,
+   rather than in the context where it has already been replaced by the actual
+   argument of the redex.
+
+   Take, e.g., the polymorphic identity [\X: ISet.\y: X.y]. Applying it to
+   [bool] and then to [tt] is perfectly fine, as after the first application the
+   type of the second argument has become [bool]. But if we lift the redex, we
+   get [(\X: ISet.(\y: X.y) tt) bool], in which [tt] now has to be checked
+   against the (still abstract) type [X], which is not derivable.
+
+   As [typing_equivalence] is merely [env -> relation term], we may pick the
+   empty relation for [R] and be sure that no conversion may save us. *)
+
+Definition no_R: typing_equivalence :=
+  fun _ _ _ => False.
+
+Lemma no_R_cumul_boolean:
+  forall g x,
+  ~cumul no_R g boolean x.
+Proof.
+  intros g x ?.
+  dependent induction H.
+  - destruct H.
+  - now apply IHcumul1.
+Qed.
+
+Lemma no_R_cumul_pi:
+  forall g t u x,
+  cumul no_R g (pi t u) x ->
+  exists u', x = pi t u'.
+Proof.
+  intros.
+  dependent induction H.
+  - destruct H.
+  - destruct (IHcumul1 t u eq_refl) as (u1, ?).
+    exact (IHcumul2 t u1 H1).
+  - now exists u2.
+Qed.
+
+Lemma no_R_bool_tt:
+  forall g x,
+  typing g bool_tt x no_R ->
+  x = boolean.
+Proof.
+  intros.
+  dependent induction H.
+  - reflexivity.
+  - clear IHinfer2.
+    specialize (IHinfer1 g t eq_refl eq_refl); subst.
+    exfalso.
+    now apply no_R_cumul_boolean with g x.
+Qed.
+
+Lemma no_R_abs_shape:
+  forall g t e x,
+  typing g (abstraction t e) x no_R ->
+  exists u, x = pi t u.
+Proof.
+  intros.
+  dependent induction H.
+  - now exists u.
+  - clear IHinfer2.
+    specialize (IHinfer1 g t e t0 eq_refl eq_refl) as (u1, ?); subst.
+    exact (no_R_cumul_pi g t u1 x H1).
+Qed.
+
+Lemma no_R_abs_body:
+  forall g t e x,
+  typing g (abstraction t e) x no_R ->
+  exists u, typing (decl_var t :: g) e u no_R.
+Proof.
+  intros.
+  dependent induction H.
+  - now exists u.
+  - clear IHinfer2.
+    exact (IHinfer1 g t e t0 eq_refl eq_refl).
+Qed.
+
+Lemma no_R_inner_absurd:
+  forall x,
+  ~typing [decl_var (sort_term iset)]
+    (application (abstraction (bound 0) (bound 0)) bool_tt) x no_R.
+Proof.
+  intros x ?.
+  dependent induction H.
+  - clear IHinfer1 IHinfer2.
+    apply no_R_abs_shape in H as (u1, ?).
+    dependent destruction H.
+    apply no_R_bool_tt in H0.
+    discriminate.
+  - clear IHinfer2.
+    now apply IHinfer1 with t.
+Qed.
+
+Lemma no_R_target_absurd:
+  forall x,
+  ~typing []
+    (application
+      (abstraction (sort_term iset)
+        (application (abstraction (bound 0) (bound 0)) bool_tt))
+      boolean) x no_R.
+Proof.
+  intros x ?.
+  dependent induction H.
+  - clear IHinfer1 IHinfer2.
+    apply no_R_abs_body in H as (u1, ?).
+    now apply no_R_inner_absurd in H.
+  - clear IHinfer2.
+    now apply IHinfer1 with t.
+Qed.
+
+(* REFUTATION *)
+Local Goal
+  (forall R h,
+   cbv_eval_context h ->
+   forall g t e f u,
+   typing g (h (application (abstraction t e) f)) u R ->
+   typing g (application (abstraction t (context_lift 1 0 h e)) f) u R) ->
+  False.
+Proof.
+  intros H.
+  (* The polymorphic identity function, applied to [bool] and then to [tt]. *)
+  assert (valid_env [] no_R) as H1 by constructor.
+  assert (typing [] (sort_term iset) (type 0) no_R) as H2 by now constructor.
+  assert (valid_env [decl_var (sort_term iset)] no_R) as H3 by
+    now apply valid_env_var with (type 0).
+  assert (typing [decl_var (sort_term iset)] (bound 0) (sort_term iset) no_R)
+    as H4.
+  - apply typing_var with (sort_term iset).
+    + assumption.
+    + constructor.
+    + reflexivity.
+  - assert (valid_env [decl_var (bound 0); decl_var (sort_term iset)] no_R)
+      as H5 by now apply valid_env_var with iset.
+    assert (typing [decl_var (bound 0); decl_var (sort_term iset)]
+      (bound 0) (bound 1) no_R) as H6.
+    + apply typing_var with (bound 0).
+      * assumption.
+      * constructor.
+      * reflexivity.
+    + (* Now, the polymorphic identity itself. *)
+      assert (typing [] (abstraction (sort_term iset)
+        (abstraction (bound 0) (bound 0)))
+        (pi (sort_term iset) (pi (bound 0) (bound 1))) no_R) as H7 by
+          now repeat apply typing_abs.
+      assert (typing [] boolean (sort_term iset) no_R) as H8 by now constructor.
+      assert (typing []
+        (application (abstraction (sort_term iset)
+          (abstraction (bound 0) (bound 0))) boolean)
+        (pi boolean boolean) no_R) as H9.
+      * apply typing_app with (sort_term iset) (pi (bound 0) (bound 1)).
+        --- assumption.
+        --- assumption.
+        --- reflexivity.
+      * assert (typing [] bool_tt boolean no_R) as H10 by now constructor.
+        assert (typing []
+          (application
+            (application (abstraction (sort_term iset)
+              (abstraction (bound 0) (bound 0))) boolean) bool_tt)
+          boolean no_R) as H11.
+        --- apply typing_app with boolean boolean.
+            +++ assumption.
+            +++ assumption.
+            +++ reflexivity.
+        --- (* Now we lift the redex out of the evaluation context. *)
+            specialize (H no_R (context_app_left context_hole bool_tt)).
+            simpl in H.
+            specialize (H ltac:(now repeat constructor)).
+            specialize (H [] (sort_term iset) (abstraction (bound 0) (bound 0))
+              boolean boolean H11).
+            rewrite context_lift_simpl2, context_lift_simpl1 in H.
+            simpl in H.
+            now apply no_R_target_absurd in H.
+Qed.
+
+Check (beta_lift:
+  forall R h,
+  cbv_eval_context h ->
+  forall g t e f u,
+  typing g (h (application (abstraction t e) f)) u R ->
+  typing g (application (abstraction t (context_lift 1 0 h e)) f) u R).
+
+
+(* -------------------------------------------------------------------------- *)
 
 Lemma inst_sort_simpl:
   forall f s,
@@ -729,6 +918,107 @@ Proof.
     + (* Cumulativity is stable under substitution! *)
       admit.
 Admitted.
+
+(* -------------------------------------------------------------------------- *)
+(* The lemma [typing_inst] above is FALSE AS STATED.
+
+   Recall that [typing_equivalence] is merely [env -> relation term], so that
+   the relation [R] is completely arbitrary. In particular, it is not required
+   to be stable under substitution, nor to relate the same terms in different
+   environments (this is not an accident: the intended instance, [conv], is
+   genuinely NOT stable under substitution, as delta reduction may unfold a
+   variable which is defined in the environment; see the refutation of
+   [Conversion.conv_inst]).
+
+   So we merely pick an [R] which is nonempty in [x: ISet] and empty everywhere
+   else, use it to give [tt] the type [x] in there, and then instantiate [x]
+   with a type which [tt] can't possibly have. *)
+
+Definition inst_bad_R: typing_equivalence :=
+  fun g e1 e2 =>
+    g = [decl_var (sort_term iset)] /\ e1 = boolean /\ e2 = bound 0.
+
+Lemma inst_bad_R_cumul_boolean:
+  forall x,
+  ~cumul inst_bad_R [] boolean x.
+Proof.
+  intros x ?.
+  dependent induction H.
+  - destruct H as (?, _).
+    discriminate.
+  - now apply IHcumul1.
+Qed.
+
+Lemma inst_bad_R_bool_tt:
+  forall x,
+  typing [] bool_tt x inst_bad_R ->
+  x = boolean.
+Proof.
+  intros.
+  dependent induction H.
+  - reflexivity.
+  - clear IHinfer2.
+    specialize (IHinfer1 t eq_refl eq_refl); subst.
+    exfalso.
+    now apply inst_bad_R_cumul_boolean with x.
+Qed.
+
+(* REFUTATION *)
+Local Goal
+  (forall R g1 e t,
+   typing g1 e t R ->
+   forall g2 f,
+   valid_subst f g2 g1 R ->
+   typing g2 (inst f e) (inst f t) R) -> False.
+Proof.
+  intros H.
+  assert (valid_env [] inst_bad_R) as H1 by constructor.
+  assert (typing [] (sort_term iset) (type 0) inst_bad_R) as H2 by now constructor.
+  assert (valid_env [decl_var (sort_term iset)] inst_bad_R) as H3 by
+    now apply valid_env_var with (type 0).
+  assert (typing [decl_var (sort_term iset)] (bound 0) (sort_term iset) inst_bad_R)
+    as H4.
+  - apply typing_var with (sort_term iset).
+    + assumption.
+    + constructor.
+    + reflexivity.
+  - (* In the environment [x: ISet], [tt] may be given the type [x]. *)
+    assert (typing [decl_var (sort_term iset)] bool_tt (bound 0) inst_bad_R) as H5.
+    + apply typing_conv with boolean iset.
+      * now constructor.
+      * assumption.
+      * apply cumul_refl.
+        now repeat split.
+    + (* And we may replace [x] by the type [bool -> bool]. *)
+      assert (typing [] boolean (sort_term iset) inst_bad_R) as H6 by now constructor.
+      assert (typing [] (pi boolean boolean) (sort_term iset) inst_bad_R) as H7.
+      * apply typing_pi_iset with iset.
+        --- assumption.
+        --- constructor.
+            now apply valid_env_var with iset.
+      * assert (valid_subst (subst_cons (pi boolean boolean) subst_ids)
+          [] [decl_var (sort_term iset)] inst_bad_R) as H8.
+        --- apply valid_subst_cons_var with (type 0).
+            +++ now constructor.
+            +++ assumption.
+            +++ assumption.
+        --- specialize (H inst_bad_R _ _ _ H5 _ _ H8).
+            assert (inst (subst_cons (pi boolean boolean) subst_ids) bool_tt =
+              bool_tt) as E1 by reflexivity.
+            assert (inst (subst_cons (pi boolean boolean) subst_ids)
+              (bound 0) = pi boolean boolean) as E2 by reflexivity.
+            rewrite E1, E2 in H.
+            apply inst_bad_R_bool_tt in H.
+            discriminate.
+Qed.
+
+Check (typing_inst:
+  forall R g1 e t,
+  typing g1 e t R ->
+  forall g2 f,
+  valid_subst f g2 g1 R ->
+  typing g2 (inst f e) (inst f t) R).
+
 
 Lemma weakening:
   forall g e t R,

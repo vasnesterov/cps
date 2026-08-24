@@ -727,3 +727,342 @@ Next Obligation of term_model.
 Admitted.
 
 *)
+
+(* -------------------------------------------------------------------------- *)
+
+(* The two obligations of [term_model] left admitted above, [obligation_5] and
+   [obligation_13], are FALSE AS STATED; we refute both below.  See the note
+   right before the refutations for a discussion. *)
+
+(* The environment [X: ISet]. *)
+
+Definition ce_D: env :=
+  [decl_var (sort_term iset)].
+
+(* The environment [X: ISet, Y = X: ISet]. *)
+
+Definition ce_G: env :=
+  decl_def (bound 0) (sort_term iset) :: ce_D.
+
+(* The substitution [X: ISet |- (X/Y, bool/X, id): (X: ISet, Y = X: ISet)]. *)
+
+Definition ce_s: @substitution term :=
+  subst_cons (bound 0) (subst_cons boolean (subst_lift 1)).
+
+(* In [ce_D], the variable 0 is a plain variable, so it is a normal form. *)
+
+Lemma step_bound_absurd:
+  forall g n,
+  (forall e t, ~item (decl_def e t) g n) ->
+  forall f,
+  ~step g (bound n) f.
+Proof.
+  intros g n Hn f H.
+  remember (bound n) as x eqn:Heqx.
+  generalize dependent n.
+  induction H; intros m Hm Heqx; try discriminate.
+  - (* Delta reduction. *)
+    injection Heqx; clear Heqx; intros; subst.
+    now apply Hm with e t.
+  - (* Congruence closure. *)
+    destruct h; simpl in Heqx; try discriminate.
+    now apply IHstep with m.
+Qed.
+
+Lemma ce_step_bound_absurd:
+  forall e,
+  ~step ce_D (bound 0) e.
+Proof.
+  apply step_bound_absurd.
+  intros e t H.
+  unfold ce_D, decl_def, decl_var in H.
+  inversion H.
+Qed.
+
+Lemma ce_step_boolean_absurd:
+  forall g e,
+  ~step g boolean e.
+Proof.
+  intros g e H.
+  remember boolean as x eqn:Heqx.
+  revert Heqx.
+  induction H; intros Heqx; try discriminate.
+  destruct h; simpl in Heqx; try discriminate.
+  now apply IHstep.
+Qed.
+
+Lemma ce_rt_step_bound:
+  forall f,
+  rt(step ce_D) (bound 0) f ->
+  f = bound 0.
+Proof.
+  intros.
+  apply clos_rt_rt1n in H.
+  destruct H.
+  - reflexivity.
+  - exfalso.
+    now apply ce_step_bound_absurd with y.
+Qed.
+
+Lemma ce_rt_step_boolean:
+  forall g f,
+  rt(step g) boolean f ->
+  f = boolean.
+Proof.
+  intros.
+  apply clos_rt_rt1n in H.
+  destruct H.
+  - reflexivity.
+  - exfalso.
+    now apply ce_step_boolean_absurd with g y.
+Qed.
+
+Lemma ce_conv_absurd:
+  ~conv ce_D (bound 0) boolean.
+Proof.
+  intro H.
+  inversion H; subst.
+  - apply ce_rt_step_bound in H0.
+    apply ce_rt_step_boolean in H1.
+    congruence.
+  - apply ce_rt_step_bound in H0.
+    discriminate.
+  - apply ce_rt_step_boolean in H1.
+    discriminate.
+  - apply ce_rt_step_bound in H0.
+    discriminate.
+  - apply ce_rt_step_boolean in H1.
+    discriminate.
+Qed.
+
+(* Both environments above are valid. *)
+
+Lemma ce_valid_nil:
+  valid_env [] conv.
+Proof.
+  constructor.
+Qed.
+
+Lemma ce_typing_nil_iset:
+  typing [] (sort_term iset) (sort_term (type 0)) conv.
+Proof.
+  apply typing_iset.
+  apply ce_valid_nil.
+Qed.
+
+Lemma ce_valid_D:
+  valid_env ce_D conv.
+Proof.
+  apply valid_env_var with (type 0).
+  apply ce_typing_nil_iset.
+Qed.
+
+Lemma ce_typing_D_iset:
+  typing ce_D (sort_term iset) (sort_term (type 0)) conv.
+Proof.
+  apply typing_iset.
+  apply ce_valid_D.
+Qed.
+
+Lemma ce_typing_D_bound:
+  typing ce_D (bound 0) (sort_term iset) conv.
+Proof.
+  apply typing_var with (sort_term iset).
+  - apply ce_valid_D.
+  - constructor.
+  - reflexivity.
+Qed.
+
+Lemma ce_valid_G:
+  valid_env ce_G conv.
+Proof.
+  apply valid_env_def with (type 0).
+  - apply ce_typing_D_bound.
+  - apply ce_typing_D_iset.
+Qed.
+
+(* The substitution above is well-typed, from [ce_D] into [ce_G]. *)
+
+Lemma ce_valid_s:
+  valid_subst ce_s ce_D ce_G conv.
+Proof.
+  apply valid_subst_cons_def with (type 0).
+  - (* The tail sends [X] to [bool]. *)
+    apply valid_subst_cons_var with (type 0).
+    + apply valid_subst_lift_var with (type 0).
+      apply ce_typing_nil_iset.
+    + apply ce_typing_nil_iset.
+    + apply typing_bool.
+      apply ce_valid_D.
+  - apply ce_typing_D_iset.
+  - apply ce_typing_D_bound.
+Qed.
+
+(* In [ce_G], both [Y] and [X] are types... *)
+
+Lemma ce_typing_G_iset:
+  typing ce_G (sort_term iset) (sort_term (type 0)) conv.
+Proof.
+  apply typing_iset.
+  apply ce_valid_G.
+Qed.
+
+Lemma ce_typing_G_zero:
+  typing ce_G (bound 0) (sort_term iset) conv.
+Proof.
+  apply typing_ref with (bound 0) (sort_term iset).
+  - apply ce_valid_G.
+  - constructor.
+  - reflexivity.
+Qed.
+
+Lemma ce_typing_G_one:
+  typing ce_G (bound 1) (sort_term iset) conv.
+Proof.
+  apply typing_var with (sort_term iset).
+  - apply ce_valid_G.
+  - constructor.
+    constructor.
+  - reflexivity.
+Qed.
+
+(* ...and they are convertible, by a delta reduction. *)
+
+Lemma ce_conv_G:
+  conv ce_G (bound 0) (bound 1).
+Proof.
+  apply conv_join with (bound 1).
+  - apply rt_step.
+    change (bound 1) with (lift (1 + 0) 0 (bound 0)).
+    apply step_delta with (sort_term iset).
+    constructor.
+  - apply rt_refl.
+Qed.
+
+(* Packing everything up. *)
+
+Definition ce_wD: welltyped_env :=
+  exist _ ce_D ce_valid_D.
+
+Definition ce_wG: welltyped_env :=
+  exist _ ce_G ce_valid_G.
+
+Definition ce_wS: welltyped_subst ce_wD ce_wG :=
+  exist _ ce_s ce_valid_s.
+
+Definition ce_wT: welltyped_type (`ce_wG) :=
+  exist _ (sort_term iset) (ex_intro _ (type 0) ce_typing_G_iset).
+
+Definition ce_wx: welltyped_type (`ce_wG) :=
+  exist _ (bound 0) (ex_intro _ iset ce_typing_G_zero).
+
+Definition ce_wy: welltyped_type (`ce_wG) :=
+  exist _ (bound 1) (ex_intro _ iset ce_typing_G_one).
+
+Definition ce_ex: welltyped_term (`ce_wG) (`ce_wT) :=
+  exist _ (bound 0) ce_typing_G_zero.
+
+Definition ce_ey: welltyped_term (`ce_wG) (`ce_wT) :=
+  exist _ (bound 1) ce_typing_G_one.
+
+Lemma ce_inst_zero:
+  inst ce_s (bound 0) = bound 0.
+Proof.
+  reflexivity.
+Qed.
+
+Lemma ce_inst_one:
+  inst ce_s (bound 1) = boolean.
+Proof.
+  reflexivity.
+Qed.
+
+(* NOTE (why the two obligations above are false).
+
+   Both say that substitution preserves conversion:
+
+     G |- A == B   and   D |- s: G    implies    D |- A[s] == B[s]
+
+   the first one for types, the second one for terms.  Now, [conv] is indexed by
+   an environment because of delta reduction, and [Conversion.conv_inst] --
+   which is the same statement for an *arbitrary* substitution -- is already
+   known to be false and refuted right there.  One might hope that requiring the
+   substitution to be well-typed, as the two obligations above do, would be
+   enough to fix this; it is not, because of the way [valid_subst_cons_def] is
+   currently stated:
+
+     G1 |- f: G2     G2 |- T: s     G1 |- e: T[f]
+     ---------------------------------------------
+          G1 |- (e/x, f): (G2, x = e: T)
+
+   The definition's body [e] appears both as a term of [G2] (in the target
+   environment, where it has to be for that environment to be valid) and as a
+   term of [G1] (in the third premise, as the term substituted for [x]).  These
+   are two *different* readings of the same syntax, so nothing forces [e] and
+   [e[f]] to agree, and the delta reduction of [x] in [G2] is then not simulated
+   by anything in [G1].
+
+   The counterexample below is the smallest instance of this.  Take
+
+     D := (X: ISet)                 G := (X: ISet, Y = X: ISet)
+
+   so that, in [G], [Y] delta-reduces to [X], i.e. [G |- 0 == 1].  The
+   substitution
+
+     s := (0/Y, bool/X, id)
+
+   is well-typed from [D] into [G] -- see [ce_valid_s]; the third premise of
+   [valid_subst_cons_def] asks for [D |- 0 : ISet[bool/X, id]], which holds,
+   *not* for the body of the definition to be preserved.  But then [0[s]] is the
+   variable [X] of [D], while [1[s]] is [bool], and these are two distinct
+   normal forms in [D], hence not convertible.
+
+   Note the counterexample lives entirely in the type layer ([0] and [1] are
+   both types, of sort [ISet], in [G]), which is what makes it apply to
+   [obligation_5] as well as to [obligation_13].
+
+   Fixing this presumably means changing [valid_subst_cons_def] so that the
+   target environment's definition is [x = e[f]] rather than [x = e], or
+   requiring [G1 |- e == e'[f]] for the definition [x = e': T] being matched;
+   either way, that is a change to the type system, not something that can be
+   proven here. *)
+
+(* REFUTATION *)
+Local Goal
+  (forall (G D: welltyped_env) (S: welltyped_subst D G)
+     (x y: welltyped_type (`G)),
+   conv (`G) (`x) (`y) ->
+   conv (`D) (inst (`S) (`x)) (inst (`S) (`y))) -> False.
+Proof.
+  intros H.
+  specialize (H ce_wG ce_wD ce_wS ce_wx ce_wy ce_conv_G).
+  simpl in H.
+  rewrite ce_inst_zero, ce_inst_one in H.
+  now apply ce_conv_absurd.
+Qed.
+
+Check (term_model_obligation_5:
+  forall (G D: welltyped_env) (S: welltyped_subst D G)
+    (x y: welltyped_type (`G)),
+  conv (`G) (`x) (`y) ->
+  conv (`D) (inst (`S) (`x)) (inst (`S) (`y))).
+
+(* REFUTATION *)
+Local Goal
+  (forall (G D: welltyped_env) (T: welltyped_type (`G))
+     (S: welltyped_subst D G) (x y: welltyped_term (`G) (`T)),
+   conv (`G) (`x) (`y) ->
+   conv (`D) (inst (`S) (`x)) (inst (`S) (`y))) -> False.
+Proof.
+  intros H.
+  specialize (H ce_wG ce_wD ce_wT ce_wS ce_ex ce_ey ce_conv_G).
+  simpl in H.
+  rewrite ce_inst_zero, ce_inst_one in H.
+  now apply ce_conv_absurd.
+Qed.
+
+Check (term_model_obligation_13:
+  forall (G D: welltyped_env) (T: welltyped_type (`G))
+    (S: welltyped_subst D G) (x y: welltyped_term (`G) (`T)),
+  conv (`G) (`x) (`y) ->
+  conv (`D) (inst (`S) (`x)) (inst (`S) (`y))).

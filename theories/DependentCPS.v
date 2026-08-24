@@ -147,6 +147,44 @@ Proof.
   admit.
 Admitted.
 
+(* The lemma above cannot be proven as it stands.  Two of the three cases do
+   hold: whenever the source term is a variable or an abstraction, the [dcps]
+   rule which applies carries a typing premise which is enough (see the two
+   goals below).  The remaining rule, [dcps_letfun]... rather, [dcps_dobind],
+   carries NO typing premise whatsoever: from [dcps g (TT.application f e) _]
+   one only learns that [f] and [e] are themselves translatable in contexts
+   extended with the opaque [PLACEHOLDER], and nothing forces [f] to have a
+   product type whose domain is the type of [e].  Note this cannot be turned
+   into a refutation inside Rocq either: [PLACEHOLDER] is an [Axiom] of type
+   [TT.decl] with no defining property, and every [dcps] derivation living in a
+   context of the shape [PLACEHOLDER :: g] would ultimately require
+   [TT.valid_env (PLACEHOLDER :: g) R], which is underdetermined.  The rule
+   should be completed with the typing premises the (TODO) comment above asks
+   for. *)
+
+Local Goal
+  forall g n b,
+  dcps g (TT.bound n) b ->
+  exists t,
+  TT.typing g (TT.bound n) t R.
+Proof.
+  intros.
+  inversion H; subst.
+  now exists t.
+Qed.
+
+Local Goal
+  forall g t e b,
+  dcps g (TT.abstraction t e) b ->
+  exists u,
+  TT.typing g (TT.abstraction t e) u R.
+Proof.
+  intros.
+  inversion H; subst.
+  exists (TT.pi t u).
+  now apply TT.typing_abs.
+Qed.
+
 (* TODO: prove that cbv_dcps is total for typed terms! *)
 
 Local Notation V := void.
@@ -258,3 +296,15 @@ Proof.
   admit.
   unfold LET, FUN, BIND, RET, CALL; simpl.
 Admitted.
+
+(* REFUTATION of the goal right above: the translation of an abstraction is
+   always a [bind], never [void], so it cannot be equal to [V]. *)
+Local Goal
+  (exists2 b,
+   dcps [] TT.dependent_example1 b & b = V) -> False.
+Proof.
+  intros (b, ?, ?).
+  unfold TT.dependent_example1 in H.
+  inversion H; subst.
+  discriminate.
+Qed.
