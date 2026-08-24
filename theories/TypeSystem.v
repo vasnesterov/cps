@@ -384,6 +384,93 @@ Qed.
 
 Local Hint Resolve -> valid_env_switch_bindings: cps.
 
+Lemma item_switch_gt:
+  forall {T} m g h,
+  @switch T m g h ->
+  forall k y,
+  m > k ->
+  @item T y g k ->
+  @item T y h k.
+Proof.
+  induction 1; intros k y Hm Hi.
+  - exfalso; lia.
+  - destruct k.
+    + dependent destruction Hi.
+      constructor.
+    + dependent destruction Hi.
+      constructor.
+      apply IHswitch; auto.
+      lia.
+Qed.
+
+Lemma item_switch_eq1:
+  forall {T} m g h,
+  @switch T m g h ->
+  forall y,
+  @item T y g m ->
+  @item T y h (S m).
+Proof.
+  induction 1; intros y Hi.
+  - dependent destruction Hi.
+    constructor.
+    constructor.
+  - dependent destruction Hi.
+    constructor.
+    apply IHswitch; auto.
+Qed.
+
+Lemma item_switch_eq2:
+  forall {T} m g h,
+  @switch T m g h ->
+  forall y,
+  @item T y g (S m) ->
+  @item T y h m.
+Proof.
+  induction 1; intros y Hi.
+  - dependent destruction Hi.
+    dependent destruction Hi.
+    constructor.
+  - dependent destruction Hi.
+    constructor.
+    apply IHswitch; auto.
+Qed.
+
+Lemma item_switch_lt:
+  forall {T} m g h,
+  @switch T m g h ->
+  forall k y,
+  S m < k ->
+  @item T y g k ->
+  @item T y h k.
+Proof.
+  induction 1; intros k y Hm Hi.
+  - destruct k as [ | [ | k ] ]; try lia.
+    dependent destruction Hi.
+    dependent destruction Hi.
+    constructor.
+    constructor.
+    assumption.
+  - destruct k; try lia.
+    dependent destruction Hi.
+    constructor.
+    apply IHswitch; auto.
+    lia.
+Qed.
+
+Lemma simple_env_ignores_switch_bindings:
+  forall ts,
+  valid_env ts ->
+  forall k,
+  traverse_list switch_bindings k ts = ts.
+Proof.
+  induction 1; simpl; intros.
+  - reflexivity.
+  - f_equal; auto.
+    rewrite traverse_list_length.
+    sigma.
+    now apply simple_types_ignore_substitution.
+Qed.
+
 Lemma typing_switch_bindings:
   forall e g t,
   typing g e t ->
@@ -400,22 +487,22 @@ Proof.
     + unfold switch_bindings.
       sigma.
       constructor; eauto with cps.
-      admit.
+      eapply item_switch_gt; eauto.
     + dependent destruction H2.
       unfold switch_bindings.
       sigma.
       constructor; eauto with cps.
-      admit.
+      eapply item_switch_eq1; eauto.
     + dependent destruction H2.
       unfold switch_bindings.
       sigma.
       constructor; eauto with cps.
-      admit.
+      eapply item_switch_eq2; eauto.
     + unfold switch_bindings.
       sigma.
       replace (S (S (m + n)) - m - 2) with n by lia.
       constructor; eauto with cps.
-      admit.
+      eapply item_switch_lt; eauto.
   - inversion H0.
   - dependent destruction H0.
     rewrite switch_bindings_distributes_over_jump.
@@ -444,7 +531,7 @@ Proof.
         dependent destruction H0_.
         dependent destruction H0.
         (* From H0. *)
-        admit.
+        now rewrite simple_env_ignores_switch_bindings.
     + apply IHe2 with (ts ++ g); eauto.
       rewrite Nat.add_comm.
       replace (traverse_list switch_bindings n ts) with ts.
@@ -454,8 +541,8 @@ Proof.
         dependent destruction H0_.
         dependent destruction H0.
         (* From H0. *)
-        admit.
-Admitted.
+        now rewrite simple_env_ignores_switch_bindings.
+Qed.
 
 Theorem exchange:
   EXCHANGE (fun g c => typing g c void).
@@ -486,6 +573,60 @@ Qed.
 
 Local Hint Resolve -> valid_env_join: cps.
 
+Lemma item_join_gt:
+  forall {T} m g h,
+  @join T m g h ->
+  forall k y,
+  m < k ->
+  @item T y g k ->
+  @item T y h (pred k).
+Proof.
+  induction 1; intros k y Hm Hi.
+  - destruct k; try lia.
+    dependent destruction Hi.
+    now simpl.
+  - destruct k as [ | [ | k ] ]; try lia.
+    dependent destruction Hi.
+    simpl.
+    constructor.
+    apply (IHjoin (S k)); auto.
+    lia.
+Qed.
+
+Lemma item_join_eq:
+  forall {T} m g h,
+  @join T m g h ->
+  forall y,
+  @item T y g m ->
+  @item T y h m.
+Proof.
+  induction 1; intros y Hi.
+  - dependent destruction Hi.
+    constructor.
+  - dependent destruction Hi.
+    constructor.
+    apply IHjoin; auto.
+Qed.
+
+Lemma item_join_lt:
+  forall {T} m g h,
+  @join T m g h ->
+  forall k y,
+  k < m ->
+  @item T y g k ->
+  @item T y h k.
+Proof.
+  induction 1; intros k y Hm Hi.
+  - exfalso; lia.
+  - destruct k.
+    + dependent destruction Hi.
+      constructor.
+    + dependent destruction Hi.
+      constructor.
+      apply IHjoin; auto.
+      lia.
+Qed.
+
 Lemma typing_subst0:
   forall e g t,
   typing g e t ->
@@ -499,16 +640,16 @@ Proof.
     destruct (lt_eq_lt_dec m n) as [ [ ? | ? ] | ? ].
     + rewrite subst_bound_gt; try lia.
       constructor; eauto with cps.
-      admit.
+      eapply item_join_gt; eauto.
     + dependent destruction e.
       rewrite subst_bound_eq; try lia.
       rewrite lift_bound_ge; try lia.
       replace (m + 0) with m; try lia.
       constructor; eauto with cps.
-      admit.
+      eapply item_join_eq; eauto.
     + rewrite subst_bound_lt; try lia.
       constructor; eauto with cps.
-      admit.
+      eapply item_join_lt; eauto.
   - inversion H0.
   - dependent destruction H0.
     rewrite subst_distributes_over_jump.
@@ -546,7 +687,7 @@ Proof.
         dependent destruction H0_.
         dependent destruction H0.
         now rewrite simple_env_ignores_subst.
-Admitted.
+Qed.
 
 Theorem contraction:
   CONTRACTION (fun g c => typing g c void).
@@ -644,6 +785,50 @@ Qed.
 
 Local Hint Resolve valid_env_drop: cps.
 
+Lemma item_drop_gt:
+  forall {T} a b g h,
+  @drop T a b g h ->
+  b = 1 ->
+  forall p z,
+  a < p ->
+  @item T z g p ->
+  @item T z h (pred p).
+Proof.
+  induction 1; intros Hb p z Hp Hz.
+  - discriminate.
+  - dependent destruction Hb.
+    dependent destruction H.
+    destruct p; try lia.
+    dependent destruction Hz.
+    now simpl.
+  - destruct p as [ | [ | p ] ]; try lia.
+    dependent destruction Hz.
+    simpl.
+    constructor.
+    apply (IHdrop Hb (S p)); auto.
+    lia.
+Qed.
+
+Lemma item_drop_lt:
+  forall {T} a b g h,
+  @drop T a b g h ->
+  forall p z,
+  p < a ->
+  @item T z g p ->
+  @item T z h p.
+Proof.
+  induction 1; intros p z Hp Hz.
+  - exfalso; lia.
+  - exfalso; lia.
+  - destruct p.
+    + dependent destruction Hz.
+      constructor.
+    + dependent destruction Hz.
+      constructor.
+      apply IHdrop; auto.
+      lia.
+Qed.
+
 Lemma typing_remove_binding:
   forall e g t,
   typing g e t ->
@@ -658,13 +843,13 @@ Proof.
     destruct (lt_eq_lt_dec k n) as [ [ ? | ? ] | ? ].
     + rewrite subst_bound_gt; try lia.
       constructor; eauto with cps.
-      admit.
+      eapply item_drop_gt; eauto.
     + exfalso.
       dependent destruction H2.
       contradiction.
     + rewrite subst_bound_lt; try lia.
       constructor; eauto with cps.
-      admit.
+      eapply item_drop_lt; eauto.
   - inversion H0.
   - unfold remove_binding.
     dependent destruction H0.
@@ -711,7 +896,7 @@ Proof.
       * dependent destruction H2.
         rewrite Nat.add_comm.
         assumption.
-Admitted.
+Qed.
 
 Lemma typing_smol:
   forall b c,
@@ -732,6 +917,151 @@ Proof.
     constructor; auto.
 Qed.
 
+Lemma valid_env_remove:
+  forall us t g,
+  valid_env (us ++ t :: g) ->
+  valid_env (us ++ g).
+Proof.
+  intros.
+  apply Forall_app in H as (?, ?).
+  dependent destruction H0.
+  now apply Forall_app.
+Qed.
+
+Lemma typing_subst:
+  forall e us t g y t0,
+  typing g y t ->
+  typing (us ++ t :: g) e t0 ->
+  typing (us ++ g) (subst y (length us) e) t0.
+Proof.
+  induction e using pseudoterm_deepind; intros.
+  - rename n into m.
+    dependent destruction H0.
+    destruct (lt_eq_lt_dec m (length us)) as [ [ ? | ? ] | ? ].
+    + rewrite subst_bound_lt; try lia.
+      constructor.
+      * now apply valid_env_remove with t.
+      * apply item_insert_tail.
+        apply item_ignore_tail with (ys := t :: g); auto.
+    + rewrite subst_bound_eq; auto.
+      apply item_ignore_head in H1; try lia.
+      rewrite e in H1.
+      rewrite Nat.sub_diag in H1.
+      dependent destruction H1.
+      rewrite e.
+      apply typing_lift with g; auto.
+      * apply Forall_app in H0 as (?, ?); auto.
+      * constructor.
+    + rewrite subst_bound_gt; try lia.
+      constructor.
+      * now apply valid_env_remove with t.
+      * apply item_ignore_head in H1; try lia.
+        destruct (m - length us) as [ | k ] eqn:?; try lia.
+        dependent destruction H1.
+        replace (pred m) with (k + length us) by lia.
+        now apply item_insert_head.
+  - inversion H1.
+  - dependent destruction H1.
+    rewrite subst_distributes_over_jump.
+    econstructor.
+    + apply IHe with t; eauto.
+    + clear IHe H1.
+      generalize dependent ts.
+      induction xs; intros.
+      * simpl in H, H2 |- *.
+        dependent destruction H2.
+        constructor.
+      * simpl in H, H2 |- *.
+        dependent destruction H.
+        dependent destruction H2.
+        constructor; eauto.
+  - dependent destruction H1.
+    assert (valid_env ts) as Hts.
+    { apply valid_env_typing in H1_0.
+      apply Forall_app in H1_0 as (?, ?).
+      assumption. }
+    rewrite subst_distributes_over_bind.
+    rewrite simple_env_ignores_subst; auto.
+    constructor.
+    + replace (S (length us)) with (length (negation ts :: us)) by auto.
+      replace (negation ts :: us ++ g) with ((negation ts :: us) ++ g) by auto.
+      apply IHe1 with t; auto.
+    + replace (length us + length ts) with (length (ts ++ us)) by
+        (rewrite app_length; lia).
+      replace (ts ++ us ++ g) with ((ts ++ us) ++ g) by (now rewrite app_assoc).
+      apply IHe2 with t; auto.
+      now rewrite <- app_assoc.
+Qed.
+
+Lemma typing_apply_parameters:
+  forall xs ts g,
+  Forall2 (typing g) xs ts ->
+  valid_env ts ->
+  forall us e,
+  valid_env us ->
+  typing (us ++ ts ++ g) e void ->
+  typing (us ++ g) (apply_parameters xs (length us) e) void.
+Proof.
+  induction 1; intros.
+  - simpl in H1 |- *.
+    unfold apply_parameters.
+    sigma.
+    assumption.
+  - rewrite apply_parameters_cons.
+    dependent destruction H1.
+    apply typing_subst with (t := y); auto.
+    replace (1 + length us) with (length (us ++ [y])) by
+      (rewrite app_length; simpl; lia).
+    replace (us ++ y :: g) with ((us ++ [y]) ++ g) by (now rewrite <- app_assoc).
+    apply IHForall2; auto.
+    + apply Forall_app; split; auto.
+    + rewrite <- app_assoc.
+      simpl.
+      assumption.
+Qed.
+
+Lemma typing_context_split:
+  forall (h: context) g e,
+  typing g (h e) void ->
+  exists us,
+  length us = #h /\ valid_env us /\ typing (us ++ g) e void /\
+    (forall f, typing (us ++ g) f void -> typing g (h f) void).
+Proof.
+  induction h; intros.
+  - exists (@nil pseudoterm).
+    simpl.
+    repeat split; auto.
+  - simpl in H |- *.
+    dependent destruction H.
+    destruct IHh with (negation ts :: g) e as (us, (?, (?, (?, ?)))); auto.
+    exists (us ++ [negation ts]).
+    repeat split.
+    + rewrite app_length; simpl; lia.
+    + apply Forall_app; split; auto.
+      constructor; auto.
+      apply valid_env_typing in H.
+      now dependent destruction H.
+    + now rewrite <- app_assoc.
+    + intros f Hf.
+      constructor; auto.
+      apply H4.
+      now rewrite <- app_assoc in Hf.
+  - simpl in H |- *.
+    dependent destruction H.
+    destruct IHh with (ts ++ g) e as (us, (?, (?, (?, ?)))); auto.
+    exists (us ++ ts).
+    repeat split.
+    + rewrite app_length; lia.
+    + apply Forall_app; split; auto.
+      apply valid_env_typing in H0.
+      now apply Forall_app in H0 as (?, ?).
+    + now rewrite <- app_assoc.
+    + intros f Hf.
+      constructor; auto.
+      apply H4.
+      now rewrite <- app_assoc in Hf.
+Qed.
+
 Lemma typing_beta:
   forall b c,
   beta b c ->
@@ -743,12 +1073,36 @@ Proof.
   - dependent destruction H0.
     constructor; auto.
     (* Hmmm... *)
-    admit.
+    destruct typing_context_split with h (negation ts :: g) (jump #h xs) as
+      (us, (Hlen, (Hus, (Hjmp, Hrep)))); auto.
+    apply Hrep.
+    dependent destruction Hjmp.
+    dependent destruction Hjmp.
+    apply item_ignore_head in H1; try lia.
+    rewrite Hlen in H1.
+    rewrite Nat.sub_diag in H1.
+    dependent destruction H1.
+    assert (valid_env ts) as Hts.
+    { apply valid_env_typing in H0_0.
+      now apply Forall_app in H0_0 as (?, ?). }
+    apply typing_apply_parameters with (ts := ts) (g := us ++ negation ts :: g)
+      (us := @nil pseudoterm); auto.
+    simpl.
+    replace (S #h) with (length (us ++ [negation ts])) by
+      (rewrite app_length; simpl; lia).
+    replace (ts ++ us ++ negation ts :: g) with (ts ++ (us ++ [negation ts]) ++ g)
+      by (now rewrite <- app_assoc).
+    apply typing_lift with (g := ts ++ g); auto.
+    + apply Forall_app; split; auto.
+      repeat constructor; auto.
+    + replace (length ts) with (length ts + 0) by lia.
+      apply insert_app.
+      constructor.
   - dependent destruction H0.
     constructor; auto.
   - dependent destruction H0.
     constructor; auto.
-Admitted.
+Qed.
 
 Theorem subject_reduction:
   forall b c,

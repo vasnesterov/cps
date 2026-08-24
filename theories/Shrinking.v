@@ -481,12 +481,353 @@ Proof.
 Admitted.
 
 *)
+Lemma lift_and_useless_subst_inverse:
+  forall e k x,
+  not_free k e ->
+  lift 1 k (subst x k e) = e.
+Proof.
+  intros e.
+  induction e using pseudoterm_deepind; intros k y ?.
+  (* Case: bound. *)
+  - assert (k <> n) by (now dependent destruction H).
+    destruct (le_gt_dec k n).
+    + rewrite subst_bound_gt by lia.
+      rewrite lift_bound_ge by lia.
+      f_equal; lia.
+    + rewrite subst_bound_lt by lia.
+      rewrite lift_bound_lt by lia.
+      reflexivity.
+  (* Case: type. *)
+  - dependent destruction H0.
+    rewrite subst_distributes_over_type.
+    rewrite lift_distributes_over_type.
+    f_equal.
+    induction H; [ reflexivity | ].
+    dependent destruction H0.
+    simpl; repeat rewrite traverse_type_length.
+    f_equal; auto.
+  (* Case: jump. *)
+  - dependent destruction H0.
+    rewrite subst_distributes_over_jump.
+    rewrite lift_distributes_over_jump.
+    f_equal.
+    + now apply IHe.
+    + clear IHe H0.
+      induction H; [ reflexivity | ].
+      dependent destruction H1.
+      simpl; f_equal; auto.
+  (* Case: bind. *)
+  - dependent destruction H0.
+    rewrite subst_distributes_over_bind.
+    rewrite lift_distributes_over_bind.
+    rewrite traverse_list_length.
+    f_equal.
+    + now apply IHe1.
+    + clear IHe1 IHe2 H0_ H0_0.
+      induction H; [ reflexivity | ].
+      dependent destruction H0.
+      simpl; repeat rewrite traverse_list_length.
+      f_equal; auto.
+    + apply IHe2.
+      now rewrite Nat.add_comm.
+Qed.
+
+Lemma subst_and_lift_inverse:
+  forall e y k,
+  subst y k (lift 1 k e) = e.
+Proof.
+  intros.
+  rewrite subst_lift_simplification by lia.
+  apply lift_zero_e_equals_e.
+Qed.
+
+Lemma traverse_list_subst_and_lift_inverse:
+  forall ts y k,
+  traverse_list (subst y) k (traverse_list (lift 1) k ts) = ts.
+Proof.
+  induction ts; simpl; intros.
+  - reflexivity.
+  - rewrite traverse_list_length.
+    rewrite subst_and_lift_inverse.
+    rewrite IHts.
+    reflexivity.
+Qed.
+
+Lemma context_subst_and_lift_inverse:
+  forall h y k,
+  context_subst y k (context_lift 1 k h) = h.
+Proof.
+  induction h; simpl; intros.
+  - reflexivity.
+  - rewrite IHh.
+    rewrite traverse_list_subst_and_lift_inverse.
+    rewrite traverse_list_length.
+    rewrite subst_and_lift_inverse.
+    reflexivity.
+  - rewrite traverse_list_subst_and_lift_inverse.
+    rewrite traverse_list_length.
+    rewrite subst_and_lift_inverse.
+    rewrite IHh.
+    reflexivity.
+Qed.
+
+Lemma map_subst_and_lift_inverse:
+  forall xs y k,
+  map (subst y k) (map (lift 1 k) xs) = xs.
+Proof.
+  induction xs; simpl; intros.
+  - reflexivity.
+  - rewrite subst_and_lift_inverse.
+    rewrite IHxs.
+    reflexivity.
+Qed.
+
+(* Dual of [smol_context_case_analysis]: if a term reduces, by a garbage
+   collection step, into a term which contains a jump in a context, then we
+   may find the corresponding jump in the source term as well. *)
+
+Inductive smol_backwards_case (h: context) (k: pseudoterm)
+  (xs: list pseudoterm) (b: pseudoterm): Prop :=
+  | smol_backwards_case_orthogonal:
+    forall g: context,
+    b = g (jump k xs) ->
+    #g = #h ->
+    (forall e, smol (g e) (h e)) ->
+    smol_backwards_case h k xs b
+  | smol_backwards_case_scope:
+    forall (r s: context) us d k' xs',
+    h = compose_context r (context_subst 0 0 s) ->
+    b = compose_context r (context_left s us d) (jump k' xs') ->
+    k = remove_binding #s k' ->
+    xs = map (remove_binding #s) xs' ->
+    not_free 0 (s (jump k' xs')) ->
+    smol_backwards_case h k xs b.
+
+Local Lemma smol_gc_backwards_case:
+  forall (h: context) k xs b ts c,
+  not_free 0 b ->
+  remove_binding 0 b = h (jump k xs) ->
+  smol_backwards_case h k xs (bind b ts c).
+Proof.
+  intros.
+  assert (b = lift 1 0 (h (jump k xs))) as Hb
+    by (rewrite <- H0; unfold remove_binding;
+        now rewrite lift_and_useless_subst_inverse).
+  assert (context_lift 1 0 h (jump (lift 1 #h k) (map (lift 1 #h) xs)) = b) as Hc
+    by (rewrite Hb, context_lift_is_sound, Nat.add_0_r;
+        now rewrite lift_distributes_over_jump).
+  apply smol_backwards_case_scope with (r := context_hole)
+    (s := context_lift 1 0 h) (us := ts) (d := c)
+    (k' := lift 1 #h k) (xs' := map (lift 1 #h) xs).
+  - simpl.
+    now rewrite context_subst_and_lift_inverse.
+  - simpl.
+    now rewrite Hc.
+  - rewrite context_lift_bvars.
+    unfold remove_binding.
+    now rewrite subst_and_lift_inverse.
+  - rewrite context_lift_bvars.
+    unfold remove_binding.
+    now rewrite map_subst_and_lift_inverse.
+  - now rewrite Hc.
+Qed.
+
+Local Lemma smol_backwards_case_analysis:
+  forall (h: context) k xs b,
+  smol b (h (jump k xs)) ->
+  smol_backwards_case h k xs b.
+Proof.
+  induction h; simpl; intros.
+  (* Case: hole. *)
+  - dependent destruction H.
+    now apply smol_gc_backwards_case.
+  (* Case: left. *)
+  - dependent destruction H.
+    + now apply smol_gc_backwards_case.
+    + edestruct IHh; eauto.
+      * apply smol_backwards_case_orthogonal with (g := context_left g ts c);
+          simpl; try congruence.
+        intro; simpl; auto with cps.
+      * apply smol_backwards_case_scope with (r := context_left r ts c)
+          (s := s) (us := us) (d := d) (k' := k') (xs' := xs'); simpl;
+          try congruence.
+    + apply smol_backwards_case_orthogonal with (g := context_left h ts c1);
+        simpl; try congruence.
+      intro; simpl; auto with cps.
+  (* Case: right. *)
+  - dependent destruction H.
+    + now apply smol_gc_backwards_case.
+    + apply smol_backwards_case_orthogonal with (g := context_right b1 ts h);
+        simpl; try congruence.
+      intro; simpl; auto with cps.
+    + edestruct IHh; eauto.
+      * apply smol_backwards_case_orthogonal with (g := context_right b ts g);
+          simpl; try congruence.
+        intro; simpl; auto with cps.
+      * apply smol_backwards_case_scope with (r := context_right b ts r)
+          (s := s) (us := us) (d := d) (k' := k') (xs' := xs'); simpl;
+          try congruence.
+Qed.
+
+Local Lemma smol_ctxjmp_backwards:
+  forall (h: context) xs b ts c,
+  length xs = length ts ->
+  smol b (h (jump #h xs)) ->
+  exists2 w,
+  beta (bind b ts c) w &
+  rt(smol) w (bind (h (apply_parameters xs 0
+    (lift (S #h) (length ts) c))) ts c).
+Proof.
+  intros.
+  destruct smol_backwards_case_analysis with h (bound #h) xs b
+    as [ g | r s us d k' xs' ]; auto.
+  (* Case: the garbage is orthogonal to the jump. *)
+  - exists (bind (g (apply_parameters xs 0 (lift (S #h) (length ts) c))) ts c).
+    + rewrite H1.
+      rewrite <- H2.
+      now apply beta_ctxjmp.
+    + apply rt_step.
+      apply smol_bind_left.
+      apply H3.
+  (* Case: the jump is within the scope of the removed binding. *)
+  - assert (#h = #r + #s) as Hbv.
+    + rewrite H1.
+      rewrite compose_context_bvars.
+      now rewrite context_subst_bvars.
+    + edestruct not_free_context_split as (Hnfc, Hnfe); eauto.
+      simpl in Hnfe.
+      dependent destruction Hnfe.
+      assert (k' = bound (S #h)) as Hk.
+      * unfold remove_binding in H3.
+        destruct k'.
+        --- dependent destruction Hnfe.
+            destruct (lt_eq_lt_dec n #s) as [ [ ? | ? ] | ? ].
+            +++ rewrite subst_bound_lt in H3 by lia.
+                dependent destruction H3.
+                lia.
+            +++ lia.
+            +++ rewrite subst_bound_gt in H3 by lia.
+                dependent destruction H3.
+                f_equal; lia.
+        --- rewrite subst_distributes_over_type in H3.
+            discriminate.
+        --- rewrite subst_distributes_over_jump in H3.
+            discriminate.
+        --- rewrite subst_distributes_over_bind in H3.
+            discriminate.
+      * assert (#(compose_context r (context_left s us d)) = S #h) as HG
+          by (rewrite compose_context_bvars; simpl; lia).
+        assert (length xs' = length ts) as Hlen
+          by (rewrite <- H; rewrite H4; now rewrite map_length).
+        eexists (bind (compose_context r (context_left s us d) _) ts c).
+        --- rewrite H2, Hk, <- HG.
+            apply beta_ctxjmp.
+            congruence.
+        --- rewrite HG.
+            remember (apply_parameters xs 0 (lift (S #h) (length ts) c)) as E.
+            remember (apply_parameters xs' 0
+              (lift (S (S #h)) (length ts) c)) as E'.
+            rewrite H1.
+            apply rt_step.
+            apply smol_bind_left.
+            do 2 rewrite compose_context_is_sound.
+            apply smol_context.
+            simpl.
+            replace (context_subst 0 0 s E) with (remove_binding 0 (s E')).
+            +++ apply smol_gc.
+                apply not_free_context_merge; auto.
+                simpl.
+                rewrite HeqE'.
+                replace #s with (#s + 0) by lia.
+                apply not_free_apply_parameters; auto.
+                rewrite Hlen.
+                apply lifting_more_than_n_makes_not_free_n; lia.
+            +++ unfold remove_binding.
+                rewrite context_subst_is_sound.
+                rewrite Nat.add_0_r.
+                f_equal.
+                rewrite HeqE, HeqE'.
+                rewrite subst_distributes_over_apply_parameters.
+                rewrite Hlen.
+                rewrite subst_lift_simplification by lia.
+                f_equal.
+                rewrite H4.
+                reflexivity.
+Qed.
+
+Local Lemma smol_gc_lift:
+  forall z ts c,
+  smol (bind (lift 1 0 z) ts c) z.
+Proof.
+  intros.
+  assert (not_free 0 (lift 1 0 z)) as Hnf
+    by (apply lifting_more_than_n_makes_not_free_n; lia).
+  generalize (smol_gc (lift 1 0 z) ts c Hnf); intro.
+  unfold remove_binding in H.
+  now rewrite subst_and_lift_inverse in H.
+Qed.
+
+Local Lemma smol_and_beta_local_reordering:
+  inclusion (comp smol beta) (comp beta rt(smol)).
+Proof.
+  intros x z (y, ?, ?).
+  generalize dependent z.
+  induction H; intros.
+  (* Case: gc. *)
+  - apply beta_lift with (i := 1) (k := 0) in H0.
+    unfold remove_binding in H0.
+    rewrite lift_and_useless_subst_inverse in H0 by assumption.
+    exists (bind (lift 1 0 z) ts c).
+    + now apply beta_bind_left.
+    + apply rt_step.
+      apply smol_gc_lift.
+  (* Case: bind_left. *)
+  - dependent destruction H0.
+    + now apply smol_ctxjmp_backwards.
+    + edestruct IHsmol as (b4, ?, ?); eauto.
+      exists (bind b4 ts c); auto with cps.
+    + exists (bind b1 ts c2).
+      * now apply beta_bind_right.
+      * apply rt_step.
+        now apply smol_bind_left.
+  (* Case: bind_right. *)
+  - dependent destruction H0.
+    + exists (bind (h (apply_parameters xs 0 (lift (S #h) (length ts) c1)))
+        ts c1).
+      * now apply beta_ctxjmp.
+      * eapply rt_trans.
+        --- apply rt_step.
+            apply smol_bind_right.
+            eassumption.
+        --- apply rt_step.
+            apply smol_bind_left.
+            apply smol_context.
+            apply smol_apply_parameters.
+            now apply smol_lift.
+    + exists (bind b2 ts c1).
+      * now apply beta_bind_left.
+      * apply rt_step.
+        now apply smol_bind_right.
+    + edestruct IHsmol as (c4, ?, ?); eauto.
+      exists (bind b ts c4); auto with cps.
+Qed.
 
 Lemma smol_may_be_reordered:
   reorders beta smol.
 Proof.
-  admit.
-Admitted.
+  apply local_reordering.
+  exact smol_and_beta_local_reordering.
+Qed.
+
+(* This is the theorem which was left commented out above; it now follows at
+   once from the reordering property. *)
+
+Theorem smol_postponement:
+  postpones beta smol.
+Proof.
+  apply reordering_implies_postponement.
+  exact smol_may_be_reordered.
+Qed.
 
 Theorem smol_is_shrinking:
   shrinking smol.
