@@ -294,3 +294,640 @@ Proof.
     (* Of course! *)
     admit.
 Admitted.
+
+(* -------------------------------------------------------------------------- *)
+(* The goal above is FALSE as stated: the eta-v rule is not sound for the full
+   beta reduction relation, which, as noted in [Local.Lambda.Calculus], does not
+   include eta on purpose. In order to check that, we develop the (standard)
+   Church-Rosser property for full beta reduction, by using the Tait and
+   Martin-Lof method of parallel reductions, and then we note that both terms
+   related by an instance of the eta-v rule may be distinct normal forms. *)
+
+(* We start with a few de Bruijn bookkeeping equations. Notice that we avoid the
+   [sigma] tactic whenever it would rely on one of the substitution lemmas which
+   are still admitted over in [Local.Substitution]: we would rather have all of
+   the development below be free of any additional axioms. *)
+
+Lemma cr_lift_bound_lt:
+  forall i k n,
+  k > n ->
+  lift i k (bound n) = bound n.
+Proof.
+  Transparent Substitution.lift.
+  intros.
+  unfold Substitution.lift, Substitution.traverse; simpl.
+  unfold lift_fun.
+  destruct (le_gt_dec k n).
+  - lia.
+  - reflexivity.
+  Opaque Substitution.lift.
+Qed.
+
+Lemma cr_lift_bound_ge:
+  forall i k n,
+  k <= n ->
+  lift i k (bound n) = bound (i + n).
+Proof.
+  Transparent Substitution.lift.
+  intros.
+  unfold Substitution.lift, Substitution.traverse; simpl.
+  unfold lift_fun.
+  destruct (le_gt_dec k n).
+  - reflexivity.
+  - lia.
+  Opaque Substitution.lift.
+Qed.
+
+Lemma cr_lift_abstraction:
+  forall i k t b,
+  lift i k (abstraction t b) = abstraction t (lift i (S k) b).
+Proof.
+  intros; now sigma.
+Qed.
+
+Lemma cr_lift_application:
+  forall i k f x,
+  lift i k (application f x) = application (lift i k f) (lift i k x).
+Proof.
+  intros; now sigma.
+Qed.
+
+Lemma cr_subst_abstraction:
+  forall y k t b,
+  subst y k (abstraction t b) = abstraction t (subst y (S k) b).
+Proof.
+  intros; now sigma.
+Qed.
+
+Lemma cr_subst_application:
+  forall y k f x,
+  subst y k (application f x) = application (subst y k f) (subst y k x).
+Proof.
+  intros; now sigma.
+Qed.
+
+Lemma cr_subst_bound_lt:
+  forall x k n,
+  k > n ->
+  subst x k (bound n) = bound n.
+Proof.
+  Transparent Substitution.subst.
+  Transparent Substitution.inst_rec.
+  intros.
+  unfold Substitution.subst, Substitution.inst_rec, Substitution.traverse;
+    simpl.
+  destruct (le_gt_dec k n).
+  - lia.
+  - reflexivity.
+  Opaque Substitution.subst.
+  Opaque Substitution.inst_rec.
+Qed.
+
+Lemma cr_subst_bound_eq:
+  forall x k,
+  subst x k (bound k) = lift k 0 x.
+Proof.
+  Transparent Substitution.subst.
+  Transparent Substitution.inst_rec.
+  Transparent Substitution.lift.
+  intros.
+  unfold Substitution.subst, Substitution.inst_rec, Substitution.lift,
+    Substitution.traverse; simpl.
+  destruct (le_gt_dec k k) as [ ? | ? ]; try lia.
+  replace (k - k) with 0 by lia.
+  reflexivity.
+  Opaque Substitution.subst.
+  Opaque Substitution.inst_rec.
+  Opaque Substitution.lift.
+Qed.
+
+Lemma cr_subst_bound_gt:
+  forall x k n,
+  k < n ->
+  subst x k (bound n) = bound (pred n).
+Proof.
+  Transparent Substitution.subst.
+  Transparent Substitution.inst_rec.
+  intros.
+  unfold Substitution.subst, Substitution.inst_rec, Substitution.traverse;
+    simpl.
+  destruct (le_gt_dec k n) as [ ? | ? ]; try lia.
+  remember (n - k) as m.
+  destruct m; try lia.
+  destruct m; simpl;
+    destruct (le_gt_dec k (n - 1));
+    rewrite <- bound_var_equality_stuff; f_equal; lia.
+  Opaque Substitution.subst.
+  Opaque Substitution.inst_rec.
+Qed.
+
+(* Substituting for a variable which was just introduced by a lifting is the
+   same as lifting by one less. This is [subst_lift_simplification], but proved
+   by hand rather than by the [sigma] tactic. *)
+
+Lemma cr_subst_lift_simplification:
+  forall (e y: term) i p k,
+  p <= i + k ->
+  k <= p ->
+  subst y p (lift (S i) k e) = lift i k e.
+Proof.
+  induction e; intros.
+  - destruct (le_gt_dec k n).
+    + rewrite cr_lift_bound_ge by lia.
+      rewrite cr_lift_bound_ge by lia.
+      rewrite cr_subst_bound_gt by lia.
+      f_equal; lia.
+    + rewrite cr_lift_bound_lt by lia.
+      rewrite cr_lift_bound_lt by lia.
+      rewrite cr_subst_bound_lt by lia.
+      reflexivity.
+  - rewrite cr_lift_abstraction.
+    rewrite cr_subst_abstraction.
+    rewrite cr_lift_abstraction.
+    f_equal.
+    apply IHe; lia.
+  - rewrite cr_lift_application.
+    rewrite cr_subst_application.
+    rewrite cr_lift_application.
+    f_equal.
+    + apply IHe1; lia.
+    + apply IHe2; lia.
+Qed.
+
+(* Lifting commutes with substitution. *)
+
+Lemma cr_lift_subst_generalized:
+  forall (b x: term) i j k,
+  lift i (j + k) (subst x j b) =
+    subst (lift i k x) j (lift i (S (j + k)) b).
+Proof.
+  induction b; intros.
+  - destruct (lt_eq_lt_dec n j) as [ [ ? | ? ] | ? ].
+    + rewrite cr_subst_bound_lt by lia.
+      rewrite cr_lift_bound_lt by lia.
+      rewrite cr_lift_bound_lt by lia.
+      rewrite cr_subst_bound_lt by lia.
+      reflexivity.
+    + subst.
+      rewrite cr_subst_bound_eq.
+      rewrite cr_lift_bound_lt by lia.
+      rewrite cr_subst_bound_eq.
+      symmetry.
+      apply lift_lift_permutation with (l := k).
+      lia.
+    + rewrite cr_subst_bound_gt by lia.
+      destruct (le_gt_dec (S (j + k)) n).
+      * rewrite cr_lift_bound_ge by lia.
+        rewrite cr_lift_bound_ge by lia.
+        rewrite cr_subst_bound_gt by lia.
+        f_equal; lia.
+      * rewrite cr_lift_bound_lt by lia.
+        rewrite cr_lift_bound_lt by lia.
+        rewrite cr_subst_bound_gt by lia.
+        reflexivity.
+  - rewrite cr_subst_abstraction.
+    rewrite cr_lift_abstraction.
+    rewrite cr_lift_abstraction.
+    rewrite cr_subst_abstraction.
+    f_equal.
+    replace (S (j + k)) with (S j + k) by lia.
+    replace (S (S j + k)) with (S (S j + k)) by lia.
+    apply IHb.
+  - rewrite cr_subst_application.
+    rewrite cr_lift_application.
+    rewrite cr_lift_application.
+    rewrite cr_subst_application.
+    f_equal.
+    + apply IHb1.
+    + apply IHb2.
+Qed.
+
+Lemma cr_lift_subst:
+  forall i k (x b: term),
+  lift i k (subst x 0 b) = subst (lift i k x) 0 (lift i (S k) b).
+Proof.
+  intros.
+  apply cr_lift_subst_generalized with (j := 0).
+Qed.
+
+(* Substitution commutes with lifting. *)
+
+Lemma cr_subst_lift_commute:
+  forall (x y: term) j k l,
+  l <= k ->
+  subst y (j + k) (lift j l x) = lift j l (subst y k x).
+Proof.
+  induction x; intros.
+  - destruct (le_gt_dec l n).
+    + rewrite cr_lift_bound_ge by lia.
+      destruct (lt_eq_lt_dec n k) as [ [ ? | ? ] | ? ].
+      * rewrite cr_subst_bound_lt by lia.
+        rewrite cr_subst_bound_lt by lia.
+        rewrite cr_lift_bound_ge by lia.
+        reflexivity.
+      * subst.
+        rewrite cr_subst_bound_eq.
+        rewrite cr_subst_bound_eq.
+        rewrite lift_lift_simplification by lia.
+        reflexivity.
+      * rewrite cr_subst_bound_gt by lia.
+        rewrite cr_subst_bound_gt by lia.
+        rewrite cr_lift_bound_ge by lia.
+        f_equal; lia.
+    + rewrite cr_lift_bound_lt by lia.
+      rewrite cr_subst_bound_lt by lia.
+      rewrite cr_subst_bound_lt by lia.
+      rewrite cr_lift_bound_lt by lia.
+      reflexivity.
+  - rewrite cr_lift_abstraction.
+    rewrite cr_subst_abstraction.
+    rewrite cr_subst_abstraction.
+    rewrite cr_lift_abstraction.
+    f_equal.
+    replace (S (j + k)) with (j + S k) by lia.
+    apply IHx; lia.
+  - rewrite cr_lift_application.
+    rewrite cr_subst_application.
+    rewrite cr_subst_application.
+    rewrite cr_lift_application.
+    f_equal.
+    + apply IHx1; lia.
+    + apply IHx2; lia.
+Qed.
+
+(* Substitution commutes with substitution. *)
+
+Lemma cr_subst_subst_generalized:
+  forall (b x y: term) j k,
+  subst y (j + k) (subst x j b) =
+    subst (subst y k x) j (subst y (S (j + k)) b).
+Proof.
+  induction b; intros.
+  - destruct (lt_eq_lt_dec n j) as [ [ ? | ? ] | ? ].
+    + rewrite cr_subst_bound_lt by lia.
+      rewrite cr_subst_bound_lt by lia.
+      rewrite cr_subst_bound_lt by lia.
+      rewrite cr_subst_bound_lt by lia.
+      reflexivity.
+    + subst.
+      rewrite cr_subst_bound_eq.
+      rewrite cr_subst_bound_lt by lia.
+      rewrite cr_subst_bound_eq.
+      apply cr_subst_lift_commute with (l := 0).
+      lia.
+    + rewrite cr_subst_bound_gt by lia.
+      destruct (lt_eq_lt_dec n (S (j + k))) as [ [ ? | ? ] | ? ].
+      * rewrite cr_subst_bound_lt by lia.
+        rewrite cr_subst_bound_lt by lia.
+        rewrite cr_subst_bound_gt by lia.
+        reflexivity.
+      * subst.
+        rewrite cr_subst_bound_eq.
+        rewrite cr_subst_bound_eq.
+        simpl pred.
+        replace (j + k - 0) with (j + k) by lia.
+        rewrite cr_subst_lift_simplification by lia.
+        reflexivity.
+      * rewrite cr_subst_bound_gt by lia.
+        rewrite cr_subst_bound_gt by lia.
+        rewrite cr_subst_bound_gt by lia.
+        f_equal; lia.
+  - rewrite cr_subst_abstraction.
+    rewrite cr_subst_abstraction.
+    rewrite cr_subst_abstraction.
+    rewrite cr_subst_abstraction.
+    f_equal.
+    replace (S (j + k)) with (S j + k) by lia.
+    apply IHb.
+  - rewrite cr_subst_application.
+    rewrite cr_subst_application.
+    rewrite cr_subst_application.
+    rewrite cr_subst_application.
+    f_equal.
+    + apply IHb1.
+    + apply IHb2.
+Qed.
+
+Lemma cr_subst_subst:
+  forall (y: term) k (x b: term),
+  subst y k (subst x 0 b) = subst (subst y k x) 0 (subst y (S k) b).
+Proof.
+  intros.
+  apply cr_subst_subst_generalized with (j := 0).
+Qed.
+
+(* Parallel reduction, in the sense of Tait and Martin-Lof. *)
+
+Inductive pbeta: relation term :=
+  | pbeta_bound:
+    forall n,
+    pbeta (bound n) (bound n)
+  | pbeta_abstraction:
+    forall t b1 b2,
+    pbeta b1 b2 ->
+    pbeta (abstraction t b1) (abstraction t b2)
+  | pbeta_application:
+    forall f1 f2 x1 x2,
+    pbeta f1 f2 ->
+    pbeta x1 x2 ->
+    pbeta (application f1 x1) (application f2 x2)
+  | pbeta_beta:
+    forall t b1 b2 x1 x2,
+    pbeta b1 b2 ->
+    pbeta x1 x2 ->
+    pbeta (application (abstraction t b1) x1) (subst x2 0 b2).
+
+Local Hint Constructors pbeta: cps.
+
+Lemma pbeta_refl:
+  forall e,
+  pbeta e e.
+Proof.
+  induction e; auto with cps.
+Qed.
+
+Local Hint Resolve pbeta_refl: cps.
+
+Lemma pbeta_lift:
+  forall e f,
+  pbeta e f ->
+  forall i k,
+  pbeta (lift i k e) (lift i k f).
+Proof.
+  induction 1; intros.
+  - apply pbeta_refl.
+  - do 2 rewrite cr_lift_abstraction.
+    apply pbeta_abstraction.
+    apply IHpbeta.
+  - do 2 rewrite cr_lift_application.
+    apply pbeta_application.
+    + apply IHpbeta1.
+    + apply IHpbeta2.
+  - rewrite cr_lift_application.
+    rewrite cr_lift_abstraction.
+    rewrite cr_lift_subst.
+    apply pbeta_beta.
+    + apply IHpbeta1.
+    + apply IHpbeta2.
+Qed.
+
+Lemma pbeta_subst:
+  forall b1 b2,
+  pbeta b1 b2 ->
+  forall x1 x2,
+  pbeta x1 x2 ->
+  forall k,
+  pbeta (subst x1 k b1) (subst x2 k b2).
+Proof.
+  induction 1; intros.
+  - destruct (lt_eq_lt_dec k n) as [ [ ? | ? ] | ? ].
+    + do 2 (rewrite cr_subst_bound_gt; auto).
+      apply pbeta_refl.
+    + subst.
+      do 2 rewrite cr_subst_bound_eq.
+      now apply pbeta_lift.
+    + do 2 (rewrite cr_subst_bound_lt; auto).
+      apply pbeta_refl.
+  - do 2 rewrite cr_subst_abstraction.
+    apply pbeta_abstraction.
+    now apply IHpbeta.
+  - do 2 rewrite cr_subst_application.
+    apply pbeta_application.
+    + now apply IHpbeta1.
+    + now apply IHpbeta2.
+  - rewrite cr_subst_application.
+    rewrite cr_subst_abstraction.
+    rewrite cr_subst_subst.
+    apply pbeta_beta.
+    + now apply IHpbeta1.
+    + now apply IHpbeta2.
+Qed.
+
+(* The complete development of a term. *)
+
+Fixpoint cr_dev (e: term): term :=
+  match e with
+  | bound n =>
+    bound n
+  | abstraction t b =>
+    abstraction t (cr_dev b)
+  | application (abstraction t b) x =>
+    subst (cr_dev x) 0 (cr_dev b)
+  | application f x =>
+    application (cr_dev f) (cr_dev x)
+  end.
+
+Lemma pbeta_triangle:
+  forall e f,
+  pbeta e f ->
+  pbeta f (cr_dev e).
+Proof.
+  induction 1; simpl.
+  - apply pbeta_bound.
+  - now apply pbeta_abstraction.
+  - destruct f1.
+    + now apply pbeta_application.
+    + dependent destruction H.
+      dependent destruction IHpbeta1.
+      apply pbeta_beta.
+      * assumption.
+      * assumption.
+    + now apply pbeta_application.
+  - now apply pbeta_subst.
+Qed.
+
+Lemma pbeta_has_diamond:
+  diamond pbeta.
+Proof.
+  intros x y ? z ?.
+  exists (cr_dev x).
+  - now apply pbeta_triangle.
+  - now apply pbeta_triangle.
+Qed.
+
+Lemma r_pbeta_has_diamond:
+  diamond r(pbeta).
+Proof.
+  destruct 1; destruct 1.
+  - rename y0 into z.
+    destruct pbeta_has_diamond with x y z as (w, ?, ?); auto.
+    exists w; auto with cps.
+  - exists y; auto with cps.
+  - exists y; auto with cps.
+  - exists x; auto with cps.
+Qed.
+
+Lemma pbeta_is_confluent:
+  confluent pbeta.
+Proof.
+  assert (diamond t(r(pbeta))).
+  - apply transitive_closure_preserves_diagram; auto with cps.
+    exact r_pbeta_has_diamond.
+  - intros x y ? z ?.
+    destruct H with x y z as (w, ?, ?).
+    + apply r_and_t_closures_commute.
+      apply rt_characterization.
+      assumption.
+    + apply r_and_t_closures_commute.
+      apply rt_characterization.
+      assumption.
+    + exists w.
+      * apply rt_characterization.
+        apply r_and_t_closures_commute.
+        assumption.
+      * apply rt_characterization.
+        apply r_and_t_closures_commute.
+        assumption.
+Qed.
+
+Lemma full_implies_pbeta:
+  inclusion full pbeta.
+Proof.
+  induction 1.
+  - apply pbeta_beta; apply pbeta_refl.
+  - now apply pbeta_abstraction.
+  - apply pbeta_application; auto with cps.
+  - apply pbeta_application; auto with cps.
+Qed.
+
+Lemma rt_full_abstraction:
+  forall t b1 b2,
+  rt(full) b1 b2 ->
+  rt(full) (abstraction t b1) (abstraction t b2).
+Proof.
+  induction 1.
+  - apply rt_step.
+    now apply full_abstraction.
+  - apply rt_refl.
+  - now apply rt_trans with (abstraction t y).
+Qed.
+
+Lemma rt_full_application_left:
+  forall f1 f2 x,
+  rt(full) f1 f2 ->
+  rt(full) (application f1 x) (application f2 x).
+Proof.
+  induction 1.
+  - apply rt_step.
+    now apply full_application_left.
+  - apply rt_refl.
+  - now apply rt_trans with (application y x).
+Qed.
+
+Lemma rt_full_application_right:
+  forall f x1 x2,
+  rt(full) x1 x2 ->
+  rt(full) (application f x1) (application f x2).
+Proof.
+  induction 1.
+  - apply rt_step.
+    now apply full_application_right.
+  - apply rt_refl.
+  - now apply rt_trans with (application f y).
+Qed.
+
+Lemma pbeta_implies_rt_full:
+  inclusion pbeta rt(full).
+Proof.
+  induction 1.
+  - apply rt_refl.
+  - now apply rt_full_abstraction.
+  - apply rt_trans with (application f2 x1).
+    + now apply rt_full_application_left.
+    + now apply rt_full_application_right.
+  - apply rt_trans with (application (abstraction t b2) x2).
+    + apply rt_trans with (application (abstraction t b1) x2).
+      * now apply rt_full_application_right.
+      * apply rt_full_application_left.
+        now apply rt_full_abstraction.
+    + apply rt_step.
+      apply full_beta.
+Qed.
+
+Lemma rt_full_and_rt_pbeta_coincide:
+  forall e f,
+  rt(full) e f <-> rt(pbeta) e f.
+Proof.
+  split; induction 1.
+  - apply rt_step.
+    now apply full_implies_pbeta.
+  - apply rt_refl.
+  - now apply rt_trans with y.
+  - now apply pbeta_implies_rt_full.
+  - apply rt_refl.
+  - now apply rt_trans with y.
+Qed.
+
+Theorem full_is_confluent:
+  confluent full.
+Proof.
+  intros x y ? z ?.
+  apply rt_full_and_rt_pbeta_coincide in H.
+  apply rt_full_and_rt_pbeta_coincide in H0.
+  destruct pbeta_is_confluent with x y z as (w, ?, ?); auto.
+  exists w.
+  - now apply rt_full_and_rt_pbeta_coincide.
+  - now apply rt_full_and_rt_pbeta_coincide.
+Qed.
+
+Corollary full_is_church_rosser:
+  church_rosser full.
+Proof.
+  apply confluence_implies_church_rosser.
+  exact full_is_confluent.
+Qed.
+
+Lemma rt_full_from_normal:
+  forall e,
+  normal full e ->
+  forall f,
+  rt(full) e f ->
+  e = f.
+Proof.
+  intros e ? f ?.
+  induction H0.
+  - exfalso.
+    now apply H with y.
+  - reflexivity.
+  - assert (x = y) by auto.
+    subst.
+    apply IHclos_refl_trans2.
+    assumption.
+Qed.
+
+Corollary uniqueness_of_full_normal_form:
+  forall e f,
+  rst(full) e f ->
+  normal full e ->
+  normal full f ->
+  e = f.
+Proof.
+  intros.
+  destruct full_is_church_rosser with e f as (z, ?, ?); auto.
+  assert (e = z) by now apply rt_full_from_normal.
+  assert (f = z) by now apply rt_full_from_normal.
+  congruence.
+Qed.
+
+(* Now, both sides of an instance of the eta-v rule may be normal forms. *)
+
+Lemma cr_normal_bound:
+  forall n,
+  normal full (bound n).
+Proof.
+  intros n b ?.
+  inversion H.
+Qed.
+
+Lemma cr_normal_eta_expansion:
+  forall t n,
+  normal full (abstraction t (application (bound (S n)) (bound 0))).
+Proof.
+  intros t n b ?.
+  dependent destruction H.
+  dependent destruction H.
+  - inversion H.
+  - inversion H.
+Qed.
+
+(* The statement below is, verbatim, the one which was left admitted above. *)
