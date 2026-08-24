@@ -1273,16 +1273,16 @@ Lemma smaller_heap_tail:
   heap_depth r' < heap_depth r.
 Proof.
   intros; subst.
-  admit.
-Admitted.
+  destruct v; unfold heap_depth, sumup; simpl; lia.
+Qed.
 
 Lemma smaller_heap_closure_heap:
   forall {r r' s ts c},
   r = value_closure s ts c :: r' ->
   heap_depth s < heap_depth r.
 Proof.
-  admit.
-Admitted.
+  intros; subst; unfold heap_depth, sumup; simpl; lia.
+Qed.
 
 Lemma heap_depth_is_well_founded:
   well_founded (ltof _ heap_depth).
@@ -1350,6 +1350,41 @@ Proof.
     now do 2 rewrite H.
 Qed.
 
+Lemma heap_to_context_undefined_unfold:
+  forall r,
+  heap_to_context (value_undefined :: r) = context_hole.
+Proof.
+  intros.
+  unfold heap_to_context.
+  rewrite Fix_eq; simpl.
+  - reflexivity.
+  - intros.
+    destruct x; simpl; auto.
+    destruct v; simpl; auto.
+    now do 2 rewrite H.
+Qed.
+
+Lemma heap_to_context_suspend_unfold:
+  forall r s c,
+  heap_to_context (value_suspend s c :: r) = context_hole.
+Proof.
+  intros.
+  unfold heap_to_context.
+  rewrite Fix_eq; simpl.
+  - reflexivity.
+  - intros.
+    destruct x; simpl; auto.
+    destruct v; simpl; auto.
+    now do 2 rewrite H.
+Qed.
+
+Lemma compose_context_hole_right:
+  forall h,
+  compose_context h context_hole = h.
+Proof.
+  induction h; simpl; congruence.
+Qed.
+
 Lemma heap_to_context_app:
   forall r s,
   heap_to_context (r ++ s) =
@@ -1373,11 +1408,143 @@ Proof.
   induction r.
   - constructor.
   - destruct a.
-    + admit.
-    + admit.
+    + rewrite heap_to_context_undefined_unfold.
+      constructor.
+    + rewrite heap_to_context_suspend_unfold.
+      constructor.
     + rewrite heap_to_context_closure_unfold.
       apply static_compose_context; auto with cps.
-Admitted.
+Qed.
+
+(* -------------------------------------------------------------------------- *)
+
+(* NOTE (counterexample): the definition of [heap_to_context] above is still
+   missing the renaming constraints mentioned in its own TODO comment. Namely,
+   for a closure <s; \ts: c>, the body c is translated as [s][c], which is then
+   placed *under* the parameters ts; so, inside of c, the innermost variables
+   are the ones bound by s, followed by the ones bound by ts. In the machine,
+   however, c is run in the heap (heap_append xs r s), i.e., the innermost
+   variables are the arguments (matching ts) and only then comes s. As these
+   two orders are reversed, the translation is unsound as it stands, and the
+   three lemmas [heap_to_context_app], [heap_to_context_preserves_jumps] and
+   [heap_to_context_preserves_semantics] below are all FALSE as stated.
+
+   The following definitions give an explicit counterexample for the last two
+   of those. We take the heap r = [<[<[]; \void: 0<0>]; \void: 0<0>>], and the
+   command 0<1>; the machine halts on it (the argument, 1, is undefined in r,
+   so, in the machine, the body 0<0> of the closure jumps to an undefined
+   variable), but the translated term is (0<1> { void = omega }), which head
+   reduces to (omega { void = omega }), and thus diverges. *)
+
+Definition counterexample_inner_closure: value :=
+  value_closure [] [void] (jump 0 [bound 0]).
+
+Definition counterexample_closure: value :=
+  value_closure [counterexample_inner_closure] [void] (jump 0 [bound 0]).
+
+Definition counterexample_heap: heap :=
+  [counterexample_closure].
+
+Definition counterexample_command: pseudoterm :=
+  jump 0 [bound 1].
+
+Lemma counterexample_big:
+  big (counterexample_command, counterexample_heap).
+Proof.
+  apply big_jump with (s := [counterexample_inner_closure]) (ts := [void])
+    (c := jump 0 [bound 0]).
+  - constructor.
+  - reflexivity.
+  - simpl.
+    apply big_halt.
+    reflexivity.
+Qed.
+
+Lemma counterexample_term:
+  heap_to_context counterexample_heap counterexample_command =
+    bind (jump 0 [bound 1]) [void] omega.
+Proof.
+  unfold counterexample_heap, counterexample_closure.
+  unfold counterexample_inner_closure, counterexample_command.
+  do 2 rewrite heap_to_context_closure_unfold.
+  repeat rewrite heap_to_context_nil.
+  reflexivity.
+Qed.
+
+Lemma counterexample_head:
+  head (bind (jump 0 [bound 1]) [void] omega) (bind omega [void] omega).
+Proof.
+  assert (LONGJMP head) as H by apply head_longjmp.
+  unfold LONGJMP in H.
+  specialize H with (h := context_hole) (r := context_hole)
+    (xs := [bound 1]) (ts := [void]) (c := omega).
+  simpl in H.
+  apply H; auto with cps.
+Qed.
+
+Lemma counterexample_diverges:
+  diverges (heap_to_context counterexample_heap counterexample_command).
+Proof.
+  rewrite counterexample_term.
+  apply diverges_head with (bind omega [void] omega).
+  - apply diverges_static_context
+      with (h := context_left context_hole [void] omega).
+    + auto with cps.
+    + apply omega_diverges.
+  - apply counterexample_head.
+Qed.
+
+Lemma heap_to_context_app_is_false:
+  ~ (forall r s: heap,
+     heap_to_context (r ++ s) =
+       compose_context (heap_to_context s) (heap_to_context r)).
+Proof.
+  intros H.
+  specialize (H [value_undefined] [value_closure [] [] void]).
+  simpl in H.
+  do 2 rewrite heap_to_context_undefined_unfold in H.
+  discriminate.
+Qed.
+
+Lemma heap_to_context_preserves_jumps_is_false:
+  ~ (forall (r s: heap) ts c k xs,
+     length ts = length xs ->
+     item (value_closure s ts c) r k ->
+     [r (jump k xs) ~~ heap_append xs r s c]).
+Proof.
+  intros H.
+  specialize (H counterexample_heap [counterexample_inner_closure] [void]
+    (jump 0 [bound 0]) 0 [bound 1] eq_refl).
+  replace (heap_append [bound 1] counterexample_heap
+    [counterexample_inner_closure]) with
+      (value_undefined :: [counterexample_inner_closure]) in H by reflexivity.
+  rewrite heap_to_context_undefined_unfold in H.
+  specialize (H (item_car _ _)).
+  destruct barb_weak_convergence with
+    (b := heap_to_context counterexample_heap (jump 0 [bound 1]))
+    (c := context_hole (jump 0 [bound 0])) (k := 0) as (?, ?); auto.
+  apply counterexample_diverges.
+  exists 0.
+  unfold counterexample_command.
+  apply H1.
+  exists (jump 0 [bound 0]); simpl; auto with cps.
+Qed.
+
+Lemma heap_to_context_preserves_semantics_is_false:
+  ~ (forall c r,
+     big (c, r) ->
+     exists n,
+     eval (r c) n).
+Proof.
+  intros H.
+  destruct H with counterexample_command counterexample_heap as (n, ?).
+  - apply counterexample_big.
+  - apply counterexample_diverges.
+    exists n.
+    destruct H0 as (d, ?, ?).
+    exists d; auto.
+    now apply star_rt_head.
+Qed.
 
 Lemma heap_to_context_preserves_jumps:
   forall (r s: heap) ts c k xs,
@@ -1497,6 +1664,202 @@ Proof.
   now simpl in H.
 Qed.
 
+(* -------------------------------------------------------------------------- *)
+
+(* A stack of n bindings, all of them binding the same parameters and sharing
+   the same body. This is used below in order to build a context which is able
+   to tell apart two terms that halt at two different continuations. *)
+
+Fixpoint machine_stack (n: nat) (ts: list pseudoterm) (c: pseudoterm): context :=
+  match n with
+  | 0 =>
+    context_hole
+  | S m =>
+    context_left (machine_stack m ts c) ts c
+  end.
+
+Lemma machine_stack_is_static:
+  forall n ts c,
+  static (machine_stack n ts c).
+Proof.
+  induction n; simpl; intros.
+  - constructor.
+  - constructor; auto.
+Qed.
+
+Global Hint Resolve machine_stack_is_static: cps.
+
+Lemma machine_stack_bvars:
+  forall n ts c,
+  #(machine_stack n ts c) = n.
+Proof.
+  induction n; simpl; intros; auto.
+Qed.
+
+Lemma machine_stack_compose:
+  forall a b ts c,
+  compose_context (machine_stack a ts c) (machine_stack b ts c) =
+    machine_stack (a + b) ts c.
+Proof.
+  induction a; simpl; intros; auto.
+  now rewrite IHa.
+Qed.
+
+Lemma machine_stack_split:
+  forall k j,
+  k < j ->
+  forall ts c e,
+  machine_stack j ts c e =
+    machine_stack (j - S k) ts c (bind (machine_stack k ts c e) ts c).
+Proof.
+  intros.
+  replace j with (j - S k + S k) at 1 by lia.
+  rewrite <- machine_stack_compose.
+  rewrite compose_context_is_sound.
+  reflexivity.
+Qed.
+
+(* NOTE: this is a copy of [converges_static_jump], which is not available in
+   the current compiled version of [Local.Observational]. *)
+
+Lemma converges_in_static_context:
+  forall h,
+  static h ->
+  forall n xs,
+  converges (h (jump (n + #h) xs)) n.
+Proof.
+  induction 1; simpl; intros.
+  - rewrite Nat.add_0_r; constructor.
+  - constructor.
+    replace (n + S #h) with (S n + #h) by lia.
+    apply IHstatic.
+Qed.
+
+Lemma converges_static_context_intro:
+  forall h,
+  static h ->
+  forall e n,
+  converges e (n + #h) ->
+  converges (h e) n.
+Proof.
+  induction 1; simpl; intros.
+  - now rewrite Nat.add_0_r in H.
+  - constructor.
+    apply IHstatic.
+    replace (S n + #h) with (n + S #h) by lia.
+    assumption.
+Qed.
+
+Lemma converges_decomposition:
+  forall e n,
+  converges e n ->
+  exists2 h,
+  static h & exists xs, e = h (jump (n + #h) xs).
+Proof.
+  intros.
+  apply converges_inv with (P := fun e n =>
+    exists2 h, static h & exists xs, e = h (jump (n + #h) xs)).
+  - clear e n H; intros h xs n ?.
+    exists h; auto.
+    now exists xs.
+  - assumption.
+Qed.
+
+(* Given two terms which halt at two different continuations, we may build a
+   context which will make the first one halt while the second one diverges:
+   we simply bind the continuation of the second one to the looping term. *)
+
+Lemma machine_discriminating_context:
+  forall x k y j,
+  k < j ->
+  eval x k ->
+  eval y j ->
+  exists g: context,
+  cps_terminates (g x) /\ diverges (g y).
+Proof.
+  intros x k y j ? (x', ?, ?) (y', ?, ?).
+  apply converges_decomposition in H1 as (hx, ?, (xs, ?)).
+  apply converges_decomposition in H3 as (hy, ?, (ys, ?)).
+  exists (context_left (machine_stack j xs
+    (jump (bound (j + length xs)) [])) ys omega).
+  split; simpl.
+  (* The first term halts. *)
+  - exists k.
+    apply weak_convergence_characterization.
+    eexists.
+    + eapply rt_trans.
+      * apply rt_head_bind_left.
+        apply rt_head_static_context; eauto with cps.
+      * subst x'.
+        rewrite machine_stack_split with (k := k) by lia.
+        rewrite <- compose_context_is_sound.
+        apply rt_step.
+        apply head_bind_left.
+        replace (k + #hx) with
+          (#(compose_context (machine_stack k xs
+            (jump (bound (j + length xs)) [])) hx)).
+        { apply head_longjmp; auto with cps.
+          apply static_compose_context; auto with cps. }
+        { rewrite compose_context_bvars.
+          rewrite machine_stack_bvars; lia. }
+    + rewrite lift_distributes_over_jump.
+      rewrite lift_bound_ge by lia.
+      rewrite apply_parameters_distributes_over_jump.
+      rewrite apply_parameters_bound_gt by lia.
+      rewrite compose_context_bvars.
+      rewrite machine_stack_bvars.
+      simpl map.
+      constructor.
+      apply converges_static_context_intro; auto with cps.
+      rewrite machine_stack_bvars.
+      constructor.
+      apply converges_static_context_intro.
+      * apply static_compose_context; auto with cps.
+      * rewrite compose_context_bvars.
+        rewrite machine_stack_bvars.
+        replace (S (S k + (j - S k)) + (k + #hx)) with
+          (S (k + #hx) + (j + length xs) - length xs) by lia.
+        constructor.
+  (* The second term diverges. *)
+  - apply diverges_from_jump with
+      (h := compose_context (machine_stack j xs
+        (jump (bound (j + length xs)) [])) hy) (xs := ys).
+    + apply omega_diverges.
+    + apply static_compose_context; auto with cps.
+    + rewrite compose_context_bvars.
+      rewrite machine_stack_bvars.
+      rewrite compose_context_is_sound.
+      subst y'.
+      apply rt_head_static_context; auto with cps.
+    + reflexivity.
+Qed.
+
+Lemma machine_equiv_distinct_barbs:
+  forall b c,
+  machine_equiv b c ->
+  forall (h: context) k j,
+  k < j ->
+  eval (h b) k ->
+  eval (h c) j ->
+  False.
+Proof.
+  intros b c He h k j Hlt Hb Hc.
+  destruct machine_discriminating_context with (h b) k (h c) j
+    as (g, (Ht, Hd)); auto.
+  specialize (He (compose_context g h)).
+  do 2 rewrite compose_context_is_sound in He.
+  apply Hd.
+  destruct Ht as (n, Ht).
+  apply weak_convergence_characterization in Ht.
+  assert (big (g (h b), [])) as Hgb.
+  - apply machine_correctness.
+    now exists n.
+  - apply He in Hgb.
+    apply machine_correctness in Hgb as (m, Hgc).
+    exists m.
+    now apply weak_convergence_characterization.
+Qed.
+
 Lemma machine_semantics_preserves_barb:
   forall b c,
   machine_equiv b c ->
@@ -1528,8 +1891,13 @@ Proof.
        arities for parameters and taking f to be fresh and O to be the looping
        continuation (omega). We then can check that (r . h) b will still halt,
        thus we know that (r . h) c should halt as well, but it will loop. *)
-    admit.
-Admitted.
+    assert (eval (h b) k) as Hb by (exists b'; assumption).
+    assert (eval (h c) j) as Hc by (exists c'; assumption).
+    destruct (lt_eq_lt_dec k j) as [ [ ? | ? ] | ? ]; try lia.
+    + apply machine_equiv_distinct_barbs with b c h k j; auto.
+    + apply machine_equiv_distinct_barbs with c b h j k; auto.
+      now apply machine_equiv_sym.
+Qed.
 
 Lemma machine_equiv_preserves_observational_equivalence:
   forall b c,
@@ -1542,6 +1910,62 @@ Proof.
   - now apply machine_semantics_preserves_barb with c.
 Qed.
 
+Lemma barb_context:
+  forall h: context,
+  forall b c,
+  [b ~~ c] -> [h b ~~ h c].
+Proof.
+  induction h; simpl; intros.
+  - assumption.
+  - apply barb_bind_left; auto.
+  - apply barb_bind_right; auto.
+Qed.
+
+Lemma rt_head_is_linear:
+  forall x y,
+  rt(head) x y ->
+  forall z,
+  rt(head) x z ->
+  rt(head) y z \/ rt(head) z y.
+Proof.
+  intros x y ?.
+  apply clos_rt_rt1n_iff in H.
+  induction H; intros w ?.
+  - left; assumption.
+  - apply clos_rt_rt1n_iff in H1.
+    dependent destruction H1.
+    + right.
+      apply clos_rt_rt1n_iff.
+      econstructor 2; eauto.
+    + assert (y = y0) by (eapply head_is_a_function; eauto).
+      subst.
+      apply IHclos_refl_trans_1n.
+      now apply clos_rt_rt1n_iff.
+Qed.
+
+Lemma head_is_confluent:
+  confluent head.
+Proof.
+  intros x y ? z ?.
+  destruct rt_head_is_linear with x y z as [ ? | ? ]; auto.
+  - exists z; auto with cps.
+  - exists y; auto with cps.
+Qed.
+
+Lemma rt_head_from_normal_form:
+  forall b c,
+  rt(head) b c ->
+  normal head b ->
+  b = c.
+Proof.
+  intros.
+  apply clos_rt_rt1n_iff in H.
+  destruct H.
+  - reflexivity.
+  - exfalso.
+    now apply H0 with y.
+Qed.
+
 Theorem machine_equiv_characterization:
   same_relation machine_equiv barb.
 Proof.
@@ -1550,11 +1974,15 @@ Proof.
     exists (observational_equivalence head converges).
     + apply observational_equivalence_is_a_barbed_bisimulation.
       * (* Clearly, as head is deterministic! *)
-        admit.
+        apply head_is_confluent.
       * clear H h b c.
         intros b c ? k ?.
         (* Well, if b converges, then b = c and we're done. *)
-        admit.
+        assert (b = c) as He.
+        { apply rt_head_from_normal_form; auto.
+          now apply convergence_implies_head_normal_form with k. }
+        subst.
+        exists c; auto with cps.
     + now apply machine_equiv_preserves_observational_equivalence.
   - intros h; split; intros.
     + apply machine_correctness in H0 as (k, ?).
@@ -1563,7 +1991,8 @@ Proof.
       apply weak_convergence_characterization.
       apply barb_weak_convergence with (h b).
       * (* Huh, clearly, as barbed congruence is, well, a congruence. *)
-        admit.
+        apply barb_sym.
+        now apply barb_context.
       * assumption.
     + apply machine_correctness in H0 as (k, ?).
       apply weak_convergence_characterization in H0.
@@ -1571,6 +2000,6 @@ Proof.
       apply weak_convergence_characterization.
       apply barb_weak_convergence with (h c).
       * (* Just as above. *)
-        admit.
+        now apply barb_context.
       * assumption.
-Admitted.
+Qed.

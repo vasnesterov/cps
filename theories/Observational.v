@@ -927,6 +927,31 @@ Qed.
 
 (* From Merro's paper, proposition 5.1.(1). *)
 
+(* Reduction reflects lifting: if a lifted term beta-reduces, the whole
+   reduction sequence happens inside the lifted term. *)
+
+Lemma rt_beta_lift_inversion:
+  forall i k a c,
+  rt(beta) (lift i k a) c ->
+  exists2 c',
+  rt(beta) a c' & c = lift i k c'.
+Proof.
+  intros.
+  apply clos_rt_rt1n_iff in H.
+  remember (lift i k a) as x.
+  generalize dependent a.
+  induction H; intros.
+  - exists a; auto with cps.
+  - subst.
+    destruct beta_lift_inversion with i k a y as (y', ?); auto.
+    subst.
+    destruct IHclos_refl_trans_1n with y' as (c', ?, ?); auto.
+    exists c'; auto.
+    apply rt_trans with y'; auto.
+    apply rt_step.
+    now apply beta_unlift with i k.
+Qed.
+
 Lemma diverges_lift:
   forall b,
   diverges b ->
@@ -935,8 +960,20 @@ Lemma diverges_lift:
 Proof.
   intros b ? i k ?.
   apply H; clear H.
-  admit.
-Admitted.
+  (* As lifting is injective and reduction reflects it, any converging
+     reduction sequence for the lifted term comes from one for the term
+     itself. *)
+  destruct H0 as (n, ?).
+  apply weak_convergence_characterization in H.
+  destruct H as (c, ?, ?).
+  assert (rt(beta) (lift i k b) c) as ?H.
+  - clear H0; induction H; eauto with cps.
+  - destruct rt_beta_lift_inversion with i k b c as (c', ?, ?); auto.
+    subst.
+    destruct converges_unlift with i k c' n as (m, ?, ?); auto.
+    exists m, c'; auto.
+    clear -H2; induction H2; eauto with cps.
+Qed.
 
 Lemma diverges_subst:
   forall b,
@@ -959,6 +996,93 @@ Proof.
 Admitted.
 
 (* From Merro's paper, proposition 5.1.(2). *)
+
+(* Head reduction preserves termination, as it is deterministic. *)
+
+Lemma cps_terminates_head:
+  forall b,
+  cps_terminates b ->
+  forall c,
+  head b c -> cps_terminates c.
+Proof.
+  intros b (n, ?) c ?.
+  apply weak_convergence_characterization in H.
+  destruct H as (d, ?, ?).
+  apply clos_rt_rt1n_iff in H.
+  destruct H as [ | y z ?H ?H ].
+  - exfalso.
+    apply convergence_implies_head_normal_form in H1.
+    now apply H1 with c.
+  - assert (y = c).
+    + eapply head_is_a_function; eauto.
+    + subst.
+      exists n.
+      apply weak_convergence_characterization.
+      exists z; auto.
+      now apply clos_rt_rt1n_iff.
+Qed.
+
+(* Convergence of a term inside a static context is completely determined by
+   the convergence of the term itself, shifted by the number of bindings that
+   the context introduces. *)
+
+Lemma converges_static_context_inv:
+  forall h,
+  static h ->
+  forall b n,
+  converges (h b) n -> converges b (n + #h).
+Proof.
+  induction 1; simpl; intros b n ?.
+  - now rewrite Nat.add_0_r.
+  - dependent destruction H0.
+    replace (k + S #h) with (S k + #h) by lia.
+    now apply IHstatic.
+Qed.
+
+Lemma converges_static_jump:
+  forall h,
+  static h ->
+  forall n xs,
+  converges (h (jump (n + #h) xs)) n.
+Proof.
+  induction 1; simpl; intros.
+  - rewrite Nat.add_0_r; constructor.
+  - constructor.
+    replace (n + S #h) with (S n + #h) by lia.
+    apply IHstatic.
+Qed.
+
+(* If a term inside a static context has a head redex, then either the term
+   itself has a head redex, or the redex is a jump going from the term into one
+   of the bindings of the context, in which case the term converges. *)
+
+Lemma head_static_context_inv:
+  forall h,
+  static h ->
+  forall b d,
+  head (h b) d ->
+  (exists c, head b c) \/ (exists n, converges b n).
+Proof.
+  induction 1; simpl; intros b d ?.
+  - left; eauto.
+  - dependent destruction H0.
+    destruct r; simpl in x.
+    (* Case: the redex is the outermost binding. *)
+    + dependent destruction x.
+      right; exists (0 + #h).
+      apply converges_static_context_inv; auto.
+      rewrite <- x.
+      exact (converges_static_jump h0 H0 0 xs).
+    (* Case: the redex is deeper inside. *)
+    + dependent destruction x.
+      apply IHstatic with (r (bind (h0 (apply_parameters xs 0
+        (lift (S #h0) (length ts0) c0))) ts0 c0)).
+      rewrite <- x.
+      apply head_longjmp; auto.
+      dependent destruction H1; auto.
+    (* Case: absurd, as the context is static. *)
+    + exfalso; dependent destruction H1.
+Qed.
 
 Lemma diverges_static_context:
   forall h,
@@ -983,21 +1107,33 @@ Proof.
        isn't stuck either, and it has to converge to some continuation. We have
        now to properly find which one it is. *)
     clear H2 H0.
-    (* We can remember, of course, that divergence is a syntactic property and
-       is thus decidable. Either b converges to some k, or it doesn't converge
-       at all, which is an absurd. *)
-    admit.
+    (* Either the term is already in head normal form, in which case it has to
+       converge (and so does b, as the context is static), or it has a head
+       redex which, as b is in head normal form, has to be a jump from b into
+       one of the bindings of the context; in either case b converges. *)
+    destruct H1 as (n, ?).
+    apply weak_convergence_characterization in H0.
+    destruct H0 as (d, ?, ?).
+    apply clos_rt_rt1n_iff in H0.
+    destruct H0.
+    + exists (n + #h), b.
+      * apply rt_refl.
+      * apply converges_static_context_inv; auto.
+    + destruct head_static_context_inv with h b y as [ (e, ?) | (m, ?) ]; auto.
+      * exfalso.
+        now apply H3 with e.
+      * exists m, b; auto with cps.
   - (* If we have a head redex in b, we'll reduce the same redex at h b, and we
        can keep going by the inductive hypothesis. *)
     destruct H2 with (h c) c as (k, (c', ?, ?)).
     + apply t_step.
       now apply head_static_context.
-    + assert [h b ~~ h c] by admit.
-      now apply cps_terminates_barb with (h b).
+    + apply cps_terminates_head with (h b); auto.
+      now apply head_static_context.
     + reflexivity.
     + exists k, c'; auto.
       apply star_trans with c; auto with cps.
-Admitted.
+Qed.
 
 (* From Merro's paper, proposition 5.1.(3). *)
 
@@ -1032,6 +1168,28 @@ Proof.
       apply H3; auto with cps.
 Qed.
 
+(* Head reduction is deterministic, thus trivially confluent. *)
+
+Lemma head_is_confluent:
+  confluent head.
+Proof.
+  intros x y ? z ?.
+  apply clos_rt_rt1n_iff in H.
+  generalize dependent z.
+  induction H; intros.
+  - exists z; auto with cps.
+  - apply clos_rt_rt1n_iff in H1.
+    destruct H1 as [ | y2 z2 ?H ?H ].
+    + exists z; auto with cps.
+      apply clos_rt_rt1n_iff.
+      econstructor; eauto.
+    + assert (y = y2).
+      * eapply head_is_a_function; eauto.
+      * subst.
+        apply IHclos_refl_trans_1n.
+        now apply clos_rt_rt1n_iff.
+Qed.
+
 Theorem omega_law:
   forall b c,
   diverges b ->
@@ -1056,3 +1214,139 @@ Proof.
     + clear H; generalize dependent b.
       admit.
 Admitted.
+
+(* -------------------------------------------------------------------------- *)
+
+(** ** Counterexamples
+
+    The lemmas [diverges_subst], [diverges_apply_parameters], [barb_sema] and
+    [omega_law] above are left admitted because they are NOT true as stated for
+    arbitrary pseudoterms: the following (machine-checked) lemmas show that each
+    of them entails a contradiction. Note that all the counterexamples use
+    pseudoterms which are not proper commands (e.g., a free variable used where
+    a command is expected), so the results should still be recoverable by
+    restricting the statements to (typed, or at least well-formed) commands. *)
+
+Lemma diverges_bound:
+  forall n,
+  diverges (bound n).
+Proof.
+  intros n (m, (d, ?, ?)).
+  assert (d = bound n).
+  - apply clos_rt_rt1n_iff in H.
+    dependent induction H; auto.
+    inversion H.
+  - subst; inversion H0.
+Qed.
+
+(* Taking b as the (diverging) variable 0 and substituting a converging jump for
+   it yields a converging term, so substitution does not preserve divergence. *)
+
+Lemma diverges_subst_is_unsound:
+  (forall b, diverges b -> forall y k, diverges (subst y k b)) -> False.
+Proof.
+  intros H.
+  apply (H (bound 0)) with (y := jump 0 ([]: list pseudoterm)) (k := 0).
+  - apply diverges_bound.
+  - exists 0, (jump 0 ([]: list pseudoterm)).
+    + apply rt_refl.
+    + constructor.
+Qed.
+
+Lemma diverges_apply_parameters_is_unsound:
+  (forall b, diverges b -> forall ys k, diverges (apply_parameters ys k b)) ->
+  False.
+Proof.
+  intros H.
+  apply (H (bound 0)) with (ys := [jump 0 ([]: list pseudoterm)]) (k := 0).
+  - apply diverges_bound.
+  - exists 0, (jump 0 ([]: list pseudoterm)).
+    + apply rt_refl.
+    + constructor.
+Qed.
+
+(* The (ETA) axiom, instantiated with an empty list of parameters and with a
+   bound variable in place of a command, equates [0 { <> = 0<> }] with [0]; the
+   context [_ { x<> = 1<> }] { <> } tells these two terms apart, as the first one
+   gets stuck while the second one converges. *)
+
+Lemma barb_sema_is_unsound:
+  (forall a b, [a == b] -> [a ~~ b]) -> False.
+Proof.
+  intros H.
+  assert (S1: [bind (bound 0) ([]: list pseudoterm)
+    (jump 0 ([]: list pseudoterm)) == bound 0]).
+  - apply rst_step.
+    apply (axiom_eta (bound 0) ([]: list pseudoterm) (bound 0)).
+  - specialize (H _ _ S1 (context_right
+      (jump 0 [jump 1 ([]: list pseudoterm)]) [void] context_hole)).
+    simpl in H.
+    edestruct barbed_bisimilarity_implies_observational_equivalence
+      with (l := 0) as (F, G); [ exact H | ].
+    assert (HC: comp rt(head) converges (bind
+      (jump 0 [jump 1 ([]: list pseudoterm)]) [void] (bound 0)) 0).
+    + exists (bind (jump 1 ([]: list pseudoterm)) [void] (bound 0)).
+      * apply rt_step.
+        apply (head_longjmp context_hole context_hole
+          [jump 1 ([]: list pseudoterm)] [void] (bound 0)); auto with cps.
+      * do 2 constructor.
+    + apply G in HC.
+      assert (HT: diverges (bind (bind (bound 0) ([]: list pseudoterm)
+        (jump (jump 1 ([]: list pseudoterm)) ([]: list pseudoterm))) [void]
+          (bind (bound 0) ([]: list pseudoterm)
+            (jump 0 ([]: list pseudoterm))))).
+      * apply diverges_static_context with (h := context_left context_hole
+          [void] (bind (bound 0) ([]: list pseudoterm)
+            (jump 0 ([]: list pseudoterm)))); auto with cps.
+        apply diverges_static_context with (h := context_left context_hole
+          ([]: list pseudoterm) (jump (jump 1 ([]: list pseudoterm))
+            ([]: list pseudoterm))); auto with cps.
+        apply diverges_bound.
+      * apply HT.
+        apply cps_terminates_head with (bind
+          (jump 0 [jump 1 ([]: list pseudoterm)]) [void]
+            (bind (bound 0) ([]: list pseudoterm)
+              (jump 0 ([]: list pseudoterm)))).
+        --- exists 0.
+            now apply weak_convergence_characterization.
+        --- apply (head_longjmp context_hole context_hole
+              [jump 1 ([]: list pseudoterm)] [void]
+                (bind (bound 0) ([]: list pseudoterm)
+                  (jump 0 ([]: list pseudoterm)))); auto with cps.
+Qed.
+
+(* Both [0] and [1] diverge, but the context [_ { x<> = 1<> }] { <> } converges
+   when filled with the former and gets stuck when filled with the latter, as
+   the parameter passing turns the variable into a jump only in the first
+   case. *)
+
+Lemma omega_law_is_unsound:
+  (forall b c, diverges b -> diverges c -> [b ~~ c]) -> False.
+Proof.
+  intros H.
+  specialize (H (bound 0) (bound 1) (diverges_bound 0) (diverges_bound 1)
+    (context_right (jump 0 [jump 1 ([]: list pseudoterm)]) [void]
+      context_hole)).
+  simpl in H.
+  edestruct barbed_bisimilarity_implies_observational_equivalence
+    with (l := 0) as (F, G); [ exact H | ].
+  assert (HC: comp rt(head) converges (bind
+    (jump 0 [jump 1 ([]: list pseudoterm)]) [void] (bound 0)) 0).
+  - exists (bind (jump 1 ([]: list pseudoterm)) [void] (bound 0)).
+    + apply rt_step.
+      apply (head_longjmp context_hole context_hole
+        [jump 1 ([]: list pseudoterm)] [void] (bound 0)); auto with cps.
+    + do 2 constructor.
+  - apply F in HC.
+    assert (HT: diverges (bind (bound 1) [void] (bound 1))).
+    + apply diverges_static_context with (h := context_left context_hole
+        [void] (bound 1)); auto with cps.
+      apply diverges_bound.
+    + apply HT.
+      apply cps_terminates_head with (bind
+        (jump 0 [jump 1 ([]: list pseudoterm)]) [void] (bound 1)).
+      * exists 0.
+        now apply weak_convergence_characterization.
+      * apply (head_longjmp context_hole context_hole
+          [jump 1 ([]: list pseudoterm)] [void] (bound 1)); auto with cps.
+Qed.
