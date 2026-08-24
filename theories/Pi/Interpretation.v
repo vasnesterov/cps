@@ -158,19 +158,102 @@ Section Interpretation.
       k = (length ts) ->
       interpret_env (t :: ts) (overlay cs (env_singleton k c)).
 
+  Lemma interpret_env_has_no_edges:
+    forall g a,
+    interpret_env g a ->
+    forall i j,
+    ~env_edge a i j.
+  Proof.
+    unfold env_edge; induction 1; intros i j He.
+    - destruct He as (u, (v, He)).
+      inversion He.
+    - destruct He as (u, (v, He)).
+      dependent destruction He.
+      + apply IHinterpret_env with i j.
+        now exists u, v.
+      + unfold env_singleton in He.
+        inversion He.
+  Qed.
+
+  Lemma interpret_env_bounded:
+    forall g a,
+    interpret_env g a ->
+    forall n t,
+    env_type a n t ->
+    n < length g.
+  Proof.
+    unfold env_type; induction 1; simpl; intros.
+    - inversion H.
+    - dependent destruction H2.
+      + apply IHinterpret_env in H2; lia.
+      + unfold env_singleton in H2.
+        dependent destruction H2.
+        lia.
+  Qed.
+
+  Lemma interpret_env_complete:
+    forall g a,
+    interpret_env g a ->
+    forall n,
+    n < length g ->
+    has_free_name a n.
+  Proof.
+    unfold has_free_name, env_type; induction 1; simpl; intros.
+    - exfalso; lia.
+    - destruct (Nat.eq_dec n k).
+      + exists c.
+        apply has_vertex_overlay_right.
+        rewrite e; unfold env_singleton.
+        constructor.
+      + assert (n < length ts) by lia.
+        destruct IHinterpret_env with n as (u, ?); auto.
+        exists u.
+        now apply has_vertex_overlay_left.
+  Qed.
+
+  Lemma interpret_env_unique:
+    forall g a,
+    interpret_env g a ->
+    forall n t u,
+    env_type a n t ->
+    env_type a n u ->
+    t = u.
+  Proof.
+    unfold env_type; induction 1; intros.
+    - inversion H.
+    - unfold env_singleton in H2, H3.
+      dependent destruction H2; dependent destruction H3.
+      + now apply IHinterpret_env with n.
+      + exfalso.
+        apply interpret_env_bounded with (n := n) (t := t0) in H0; auto.
+        dependent destruction H3.
+        lia.
+      + exfalso.
+        apply interpret_env_bounded with (n := n) (t := u) in H0; auto.
+        dependent destruction H2.
+        lia.
+      + dependent destruction H2.
+        dependent destruction H3.
+        reflexivity.
+  Qed.
+
   Lemma interpret_env_is_wellformed:
     forall g a,
     interpret_env g a ->
     env_wellformed a.
   Proof.
-    induction g; intros.
-    - dependent destruction H.
-      apply empty_is_wellformed.
-    - dependent destruction H.
-      (* We know that c won't appear in cs. There will be a similar case in the
-         [Control.v] file, take the lemma from there once it's finished! *)
-      admit.
-  Admitted.
+    intros g a H.
+    constructor; intros.
+    - exfalso.
+      now apply interpret_env_has_no_edges with g a i j.
+    - exfalso.
+      now apply interpret_env_has_no_edges with g a i j.
+    - now apply interpret_env_unique with g a i.
+    - apply interpret_env_complete with g; auto.
+      destruct H0 as (u, ?).
+      apply interpret_env_bounded with (n := n) (t := u) in H; auto.
+      lia.
+  Qed.
 
   Lemma interpret_env_length:
     forall g a,
@@ -203,6 +286,48 @@ Section Interpretation.
         * eassumption.
   Qed.
 
+  Lemma env_output_mode_has_no_edges:
+    forall g,
+    env_wellformed g ->
+    has_output_mode g ->
+    forall i j,
+    ~env_edge g i j.
+  Proof.
+    intros g Hwf Hom i j He.
+    apply env_wellformed_domain in He as (ts, Ht); auto.
+    apply Hom in Ht.
+    simpl in Ht.
+    discriminate.
+  Qed.
+
+  Lemma local_coherence_union_edge:
+    forall g,
+    env_wellformed g ->
+    has_output_mode g ->
+    forall k t i j,
+    union (env_edge (overlay g (env_singleton k (dual t))))
+      (env_edge (connect (env_singleton k t) g)) i j ->
+    i = k /\ has_free_name g j.
+  Proof.
+    unfold env_edge, env_singleton, has_free_name, env_type.
+    intros g Hwf Hom k t i j [He | He].
+    - exfalso.
+      destruct He as (u, (v, He)).
+      dependent destruction He.
+      + apply env_output_mode_has_no_edges with g i j; auto.
+        now exists u, v.
+      + inversion He.
+    - destruct He as (u, (v, He)).
+      dependent destruction He.
+      + inversion He.
+      + exfalso.
+        apply env_output_mode_has_no_edges with g i j; auto.
+        now exists u, v.
+      + dependent destruction H.
+        split; auto.
+        now exists v.
+  Qed.
+
   Lemma local_environment_coherence:
     forall g,
     env_wellformed g ->
@@ -216,7 +341,8 @@ Section Interpretation.
       (connect (env_singleton k t) g).
   Proof.
     constructor; intros.
-    - admit.
+    - unfold introduced_vars; simpl.
+      apply Nat.max_comm.
     - unfold env_type in H3, H4.
       dependent destruction H3.
       + dependent destruction H4.
@@ -243,8 +369,13 @@ Section Interpretation.
     - intro x.
       constructor; intros.
       (* Trivially acyclic: all edges we have are from [k] to [|g|]! *)
-      admit.
-  Admitted.
+      constructor; intros z Hz.
+      exfalso.
+      apply local_coherence_union_edge in H3 as (?, ?); auto.
+      apply local_coherence_union_edge in Hz as (?, ?); auto.
+      apply H1.
+      now subst.
+  Qed.
 
   Lemma interpretation_preserves_typing:
     forall b p,
@@ -296,6 +427,58 @@ Section Interpretation.
         admit.
   Admitted.
 
+  (* REFUTATION.  The lemma above is false as stated.  Its conclusion is a
+     typing judgement in the *output* mode, but the typing relation defined in
+     [Control.v] never derives such a judgement: the free output rule
+     ([typing_out]) is commented out in there, and consequently
+     [typing_mode_is_input] proves that [typing m p g -> m = I].  So the
+     conclusion [Control.typing O p a] is uninhabited, while the hypotheses are
+     perfectly satisfiable: the CPS-term [jump 0 []] is well typed in the
+     environment [[negation []]], it is interpreted by the process [output 0 []]
+     and the environment [[negation []]] is interpreted by the action type
+     [overlay empty (env_singleton 0 (dual (channel I [])))].  The statement can
+     only be repaired by restoring the missing output rule of the type system
+     (or by weakening the conclusion to some derivable mode). *)
+
+  Local Goal
+    (forall b p,
+     interpret b p ->
+     forall g a,
+     TypeSystem.typing g b void ->
+     interpret_env g a ->
+     Control.typing O p a) -> False.
+  Proof.
+    intros H.
+    assert (Control.typing O (output 0 [])
+      (overlay empty (env_singleton 0 (dual (cI []))))) as Hbad.
+    - apply H with (b := jump 0 []) (g := [negation []]).
+      + constructor.
+        * reflexivity.
+        * constructor.
+      + apply typing_jump with (ts := []).
+        * constructor.
+          --- repeat constructor.
+          --- constructor.
+        * constructor.
+      + constructor.
+        * apply interpret_type_negation with (cs := []).
+          --- constructor.
+          --- reflexivity.
+        * constructor.
+        * reflexivity.
+    - apply typing_mode_is_input in Hbad.
+      discriminate.
+  Qed.
+
+  (* The goal above is indeed the verbatim statement of the lemma. *)
+  Check (interpretation_preserves_typing:
+    forall b p,
+    interpret b p ->
+    forall g a,
+    TypeSystem.typing g b void ->
+    interpret_env g a ->
+    Control.typing O p a).
+
   Lemma interpretation_reflects_typing:
     forall b p,
     interpret b p ->
@@ -309,8 +492,18 @@ Section Interpretation.
        both graph isomorphism and local weakening. Alternatively, this could be
        seem as an induction scheme for the original type system (indeed, I
        should define it as one). *)
-    admit.
-  Admitted.
+    (* NOTE (vacuity!): as it stands, the typing relation of [Control.v] can
+       never derive the output mode: the rule [typing_out] is commented out in
+       there, so [typing_mode_is_input] shows that every derivable judgement is
+       in mode [I].  Hence the hypothesis [Control.typing O p a] below is
+       absurd, and the lemma holds vacuously.  Once the missing free output
+       rule is added back to the type system, this proof will have to be
+       redone by an actual induction. *)
+    intros b p Hi g a Ht He.
+    exfalso.
+    apply typing_mode_is_input in Ht.
+    discriminate.
+  Qed.
 
   Theorem control_calculus_typing_correspondence:
     forall b p,
