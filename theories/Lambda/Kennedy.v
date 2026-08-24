@@ -432,6 +432,55 @@ Proof.
       constructor.
 Admitted.
 
+(* The proof above cannot be completed as it stands: the constants [A], [B],
+   [C], [D] and [X] used by the [kennedy_apply] rules are declared as opaque
+   axioms with NO defining properties whatsoever, and the statement of
+   [kennedy_not_free_generalized] constrains them.  The following (fully
+   proven) goal makes that dependency precise: the generalized statement
+   *entails* a numeric fact about [C], [X] and [D] which is not derivable from
+   their declarations.  In particular, the interpretation which sends all of
+   [A], [B], [C], [D] and [X] to zero validates every declared property (there
+   is none) and falsifies [kennedy_not_free_generalized]; hence the lemma is
+   unprovable until those constants are given definitions. *)
+Local Goal
+  (forall o e K b,
+   kennedy o e K b ->
+   forall i,
+   i >= kennedy_offset K ->
+   Forall (not_free i) (e :: code_context K) <-> CPS.not_free (1 + i) b) ->
+  C 0 0 5 = 6 \/ X 0 0 = 6 \/ D 0 0 5 = 6.
+Proof.
+  intros H.
+  (* The application [5 5] is translated, in the optimized version and in tail
+     position, by a single jump built out of [C], [X] and [D]. *)
+  assert (kennedy true (application (bound 5) (bound 5)) kennedy_halt
+    (CPS.jump (var (C 0 0 5)) [var (X 0 0); var (D 0 0 5)])) as Hk.
+  { constructor.
+    constructor.
+    constructor.
+    rewrite lift_zero_e_equals_e.
+    constructor.
+    constructor 4.
+    now split. }
+  apply H with (i := 5) in Hk; [| simpl; lia ].
+  destruct Hk as (_, Hk2).
+  (* If none of the three constants mentions the variable 5, then 6 would not
+     be free in the image, so 5 would not be free in [5 5]: absurd. *)
+  destruct (Nat.eq_dec (C 0 0 5) 6) as [ ?H | ?H ]; auto.
+  destruct (Nat.eq_dec (X 0 0) 6) as [ ?H | ?H ]; auto.
+  destruct (Nat.eq_dec (D 0 0 5) 6) as [ ?H | ?H ]; auto.
+  exfalso.
+  assert (CPS.not_free 6
+    (CPS.jump (var (C 0 0 5)) [var (X 0 0); var (D 0 0 5)])) as Hn.
+  { repeat constructor; congruence. }
+  apply Hk2 in Hn.
+  dependent destruction Hn.
+  dependent destruction H3.
+  dependent destruction H3_.
+  lia.
+Qed.
+
+
 Lemma kennedy_not_free:
   forall o e b,
   kennedy o e kennedy_halt b ->
@@ -611,3 +660,64 @@ Proof.
   vm_compute.
   admit.
 Admitted.
+
+Local Goal
+  A 0 0 10 = 12 ->
+  B 0 0 20 = 22 ->
+  A 0 0 31 = 33 ->
+  B 0 0 41 = 43 ->
+  C 1 1 0 = 1 ->
+  X 1 1 = 2 ->
+  D 1 1 0 = 0 ->
+  exists2 b,
+  kennedy true foo kennedy_halt b & b = bar.
+Proof.
+  intros.
+  eexists.
+  constructor.
+  constructor.
+  constructor.
+  constructor.
+  vm_compute.
+  constructor.
+  constructor.
+  now right.
+  vm_compute.
+  constructor.
+  vm_compute.
+  constructor.
+  constructor.
+  constructor.
+  vm_compute.
+  constructor.
+  constructor.
+  now right.
+  vm_compute.
+  constructor 4.
+  now split.
+  vm_compute.
+  now rewrite H, H0, H1, H2, H3, H4, H5.
+Qed.
+
+(* ...and, conversely, the goal above *entails* those equations, so it is
+   really nothing but an assertion about the opaque constants.  Since [A], [B],
+   [C], [D] and [X] are declared as axioms without a single defining property,
+   the goal is consistent (previous lemma) but underdetermined, hence not
+   provable; e.g. the interpretation sending all of them to zero refutes it,
+   while the interpretation [A j k f := f + 2], [B j k v := v + 2],
+   [C j k f := f + 1], [X j k := 2], [D j k v := v] validates it. *)
+Local Goal
+  (exists2 b, kennedy true foo kennedy_halt b & b = bar) ->
+  A 0 0 10 = 12.
+Proof.
+  intros (b, Hb, Heq).
+  unfold foo in Hb.
+  dependent destruction Hb.
+  dependent destruction Hb.
+  inversion Hb; subst; clear Hb.
+  inversion H0; subst; clear H0.
+  rewrite lift_zero_e_equals_e in H5.
+  inversion H5; subst; clear H5.
+  inversion H0; subst; clear H0.
+  reflexivity.
+Qed.

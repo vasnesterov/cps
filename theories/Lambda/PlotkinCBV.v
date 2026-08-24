@@ -68,14 +68,74 @@ Inductive essential_subterm: relation pseudoterm :=
     c = apply_parameters xs k (lift (S #h) (length ts) y) ->
     essential_subterm b (bind (h c) ts b).
 
+Lemma static_context_lift:
+  forall h,
+  static h ->
+  forall i k,
+  static (context_lift i k h).
+Proof.
+  induction 1; simpl; intros.
+  - constructor.
+  - now constructor.
+Qed.
+
+Lemma static_context_subst:
+  forall h,
+  static h ->
+  forall y k,
+  static (context_subst y k h).
+Proof.
+  induction 1; simpl; intros.
+  - constructor.
+  - now constructor.
+Qed.
+
+Lemma head_longjmp_helper:
+  forall h r xs ts c n a b ts' c',
+  static h ->
+  static r ->
+  length xs = length ts ->
+  n = #h ->
+  a = jump n xs ->
+  b = apply_parameters xs 0 (lift (S n) (length ts) c) ->
+  ts' = ts ->
+  c' = c ->
+  head (r (bind (h a) ts c)) (r (bind (h b) ts' c')).
+Proof.
+  intros; subst.
+  now apply head_longjmp.
+Qed.
+
 Lemma head_lift:
   forall b c,
   head b c ->
   forall i k,
   head (lift i k b) (lift i k c).
 Proof.
-  admit.
-Admitted.
+  induction 1; intros.
+  do 2 rewrite context_lift_is_sound.
+  do 2 rewrite lift_distributes_over_bind.
+  do 2 rewrite context_lift_is_sound.
+  rewrite lift_distributes_over_jump.
+  rewrite lift_bound_lt by lia.
+  rewrite lift_distributes_over_apply_parameters.
+  eapply head_longjmp_helper with (xs := map _ xs).
+  - now apply static_context_lift.
+  - now apply static_context_lift.
+  - rewrite map_length.
+    rewrite traverse_list_length.
+    assumption.
+  - symmetry.
+    apply context_lift_bvars.
+  - reflexivity.
+  - f_equal.
+    symmetry.
+    rewrite traverse_list_length.
+    rewrite lift_lift_permutation by lia.
+    f_equal; lia.
+  - reflexivity.
+  - reflexivity.
+Qed.
 
 Lemma head_subst:
   forall b c,
@@ -83,8 +143,30 @@ Lemma head_subst:
   forall y k,
   head (subst y k b) (subst y k c).
 Proof.
-  admit.
-Admitted.
+  induction 1; intros.
+  do 2 rewrite context_subst_is_sound.
+  do 2 rewrite subst_distributes_over_bind.
+  do 2 rewrite context_subst_is_sound.
+  rewrite subst_distributes_over_jump.
+  rewrite subst_bound_lt by lia.
+  rewrite subst_distributes_over_apply_parameters.
+  eapply head_longjmp_helper with (xs := map _ xs).
+  - now apply static_context_subst.
+  - now apply static_context_subst.
+  - rewrite map_length.
+    rewrite traverse_list_length.
+    assumption.
+  - symmetry.
+    apply context_subst_bvars.
+  - reflexivity.
+  - f_equal.
+    symmetry.
+    rewrite traverse_list_length.
+    rewrite lift_and_subst_commute by lia.
+    f_equal; lia.
+  - reflexivity.
+  - reflexivity.
+Qed.
 
 Lemma head_apply_parameters:
   forall b c,
@@ -144,7 +226,7 @@ Proof.
     + assumption.
   - (* Clearly, as head reduction is deterministic although I didn't prove this
        annoying lemma yet... *)
-    assert (y0 = y) by admit; subst.
+    assert (y0 = y) by (eapply head_is_a_function; eauto); subst.
     (* Step 2: keep a bisimulation to show that we'll match a prefix of the now
        new head. *)
     clear H2.
@@ -158,7 +240,643 @@ Proof.
       * apply head_apply_parameters.
         now apply head_lift.
       * assumption.
-Admitted.
+Qed.
+
+Lemma essential_headjmp_helper:
+  forall h xs ts c n a b ts' c',
+  static h ->
+  length xs = length ts ->
+  n = #h ->
+  a = jump n xs ->
+  b = apply_parameters xs 0 (lift (S n) (length ts) c) ->
+  ts' = ts ->
+  c' = c ->
+  essential (bind (h a) ts c) (bind (h b) ts' c').
+Proof.
+  intros; subst.
+  now apply essential_headjmp.
+Qed.
+
+Lemma essential_link_helper:
+  forall h xs ts c1 c2 n a,
+  static h ->
+  length xs = length ts ->
+  essential c1 c2 ->
+  n = #h ->
+  a = jump n xs ->
+  essential (bind (h a) ts c1) (bind (h a) ts c2).
+Proof.
+  intros; subst.
+  now apply essential_link.
+Qed.
+
+Lemma essential_headjmp_helper2:
+  forall h ts c n xs u v,
+  static h ->
+  length xs = length ts ->
+  n = #h ->
+  u = h (jump n xs) ->
+  v = h (apply_parameters xs 0 (lift (S n) (length ts) c)) ->
+  essential (bind u ts c) (bind v ts c).
+Proof.
+  intros; subst.
+  now apply essential_headjmp.
+Qed.
+
+Lemma essential_link_helper2:
+  forall h ts c1 c2 n xs u,
+  static h ->
+  length xs = length ts ->
+  essential c1 c2 ->
+  n = #h ->
+  u = h (jump n xs) ->
+  essential (bind u ts c1) (bind u ts c2).
+Proof.
+  intros; subst.
+  now apply essential_link.
+Qed.
+
+Lemma essential_static_context:
+  forall h,
+  static h ->
+  forall b c,
+  essential b c ->
+  essential (h b) (h c).
+Proof.
+  induction 1; simpl; intros.
+  - assumption.
+  - apply essential_bind_left.
+    now apply IHstatic.
+Qed.
+
+Lemma essential_lift:
+  forall b c,
+  essential b c ->
+  forall i k,
+  essential (lift i k b) (lift i k c).
+Proof.
+  induction 1; intros.
+  (* Case: essential_headjmp. *)
+  - do 2 rewrite lift_distributes_over_bind.
+    do 2 rewrite context_lift_is_sound.
+    rewrite lift_distributes_over_jump.
+    rewrite lift_bound_lt by lia.
+    rewrite lift_distributes_over_apply_parameters.
+    eapply essential_headjmp_helper with (xs := map _ xs).
+    + now apply static_context_lift.
+    + rewrite map_length.
+      rewrite traverse_list_length.
+      assumption.
+    + symmetry.
+      apply context_lift_bvars.
+    + reflexivity.
+    + f_equal.
+      symmetry.
+      rewrite traverse_list_length.
+      rewrite lift_lift_permutation by lia.
+      f_equal; lia.
+    + reflexivity.
+    + reflexivity.
+  (* Case: essential_link. *)
+  - do 2 rewrite lift_distributes_over_bind.
+    rewrite context_lift_is_sound.
+    rewrite lift_distributes_over_jump.
+    rewrite lift_bound_lt by lia.
+    eapply essential_link_helper with (xs := map _ xs).
+    + now apply static_context_lift.
+    + rewrite map_length.
+      rewrite traverse_list_length.
+      assumption.
+    + apply IHessential.
+    + symmetry.
+      apply context_lift_bvars.
+    + reflexivity.
+  (* Case: essential_bind_left. *)
+  - do 2 rewrite lift_distributes_over_bind.
+    apply essential_bind_left.
+    apply IHessential.
+Qed.
+
+Lemma essential_subst:
+  forall b c,
+  essential b c ->
+  forall y k,
+  essential (subst y k b) (subst y k c).
+Proof.
+  induction 1; intros.
+  (* Case: essential_headjmp. *)
+  - do 2 rewrite subst_distributes_over_bind.
+    do 2 rewrite context_subst_is_sound.
+    rewrite subst_distributes_over_jump.
+    rewrite subst_bound_lt by lia.
+    rewrite subst_distributes_over_apply_parameters.
+    eapply essential_headjmp_helper with (xs := map _ xs).
+    + now apply static_context_subst.
+    + rewrite map_length.
+      rewrite traverse_list_length.
+      assumption.
+    + symmetry.
+      apply context_subst_bvars.
+    + reflexivity.
+    + f_equal.
+      symmetry.
+      rewrite traverse_list_length.
+      rewrite lift_and_subst_commute by lia.
+      f_equal; lia.
+    + reflexivity.
+    + reflexivity.
+  (* Case: essential_link. *)
+  - do 2 rewrite subst_distributes_over_bind.
+    rewrite context_subst_is_sound.
+    rewrite subst_distributes_over_jump.
+    rewrite subst_bound_lt by lia.
+    eapply essential_link_helper with (xs := map _ xs).
+    + now apply static_context_subst.
+    + rewrite map_length.
+      rewrite traverse_list_length.
+      assumption.
+    + apply IHessential.
+    + symmetry.
+      apply context_subst_bvars.
+    + reflexivity.
+  (* Case: essential_bind_left. *)
+  - do 2 rewrite subst_distributes_over_bind.
+    apply essential_bind_left.
+    apply IHessential.
+Qed.
+
+Lemma essential_apply_parameters:
+  forall b c,
+  essential b c ->
+  forall xs k,
+  essential (apply_parameters xs k b) (apply_parameters xs k c).
+Proof.
+  induction xs; simpl; intros.
+  - now repeat rewrite apply_parameters_nil.
+  - repeat rewrite apply_parameters_cons.
+    apply essential_subst.
+    apply IHxs.
+Qed.
+
+(* If a static context, applied to a bind, results in a term which is a static
+   context applied to a jump, then the jump has to be inside of the left hand
+   side of the bind, and the outer context has to go through it. *)
+
+Lemma static_context_bind_decomposition:
+  forall r,
+  static r ->
+  forall X us d g n ys,
+  static g ->
+  r (bind X us d) = g (jump n ys) ->
+  exists2 g',
+  static g' &
+  g = compose_context r (context_left g' us d) /\ X = g' (jump n ys).
+Proof.
+  intros r Hr.
+  induction Hr; simpl; intros X us d g n ys Hg Heq.
+  - dependent destruction Hg; simpl in Heq.
+    + discriminate.
+    + dependent destruction Heq.
+      exists h; auto.
+  - dependent destruction Hg; simpl in Heq.
+    + discriminate.
+    + dependent destruction Heq.
+      edestruct IHHr as (g', ?, (?, ?)); eauto.
+      exists g'; auto.
+      split; auto.
+      now f_equal.
+Qed.
+
+(* Every essential step happens at the head position of a term: it either fires
+   the head redex, or it recurses into the continuation which is about to be
+   copied by the head redex. *)
+
+Lemma essential_decomposition:
+  forall u z,
+  essential u z ->
+  exists r h xs ts c,
+  static r /\ static h /\ length xs = length ts /\
+  u = r (bind (h (jump #h xs)) ts c) /\
+  (z = r (bind (h (apply_parameters xs 0 (lift (S #h) (length ts) c))) ts c) \/
+   exists2 c', essential c c' &
+     z = r (bind (h (jump #h xs)) ts c')).
+Proof.
+  induction 1.
+  - exists context_hole, h, xs, ts, c.
+    repeat split; auto with cps.
+  - exists context_hole, h, xs, ts, c1.
+    repeat split; auto with cps.
+    right.
+    exists c2; auto.
+  - destruct IHessential as (r, (h, (xs, (ts', (c', (?, (?, (?, (?, ?))))))))).
+    exists (context_left r ts c), h, xs, ts', c'.
+    repeat split; auto with cps.
+    + simpl; f_equal.
+      assumption.
+    + destruct H4.
+      * left; simpl; f_equal.
+        assumption.
+      * destruct H4 as (c'', ?, ?).
+        right; exists c''; auto.
+        simpl; f_equal.
+        assumption.
+Qed.
+
+(* An essential step performed in a term of the form [r (bind X us d)], where
+   [r] is static, either happens exactly at the highlighted bind (in which case
+   it either fires its jump or recurses into [d]), or else it is completely
+   independent of the continuation [d], in which case the very same step may be
+   performed for any other continuation. *)
+
+Lemma essential_bind_right_mirror:
+  forall r,
+  static r ->
+  forall X us d z,
+  essential (r (bind X us d)) z ->
+  (exists g ys,
+     static g /\ length ys = length us /\ X = g (jump #g ys) /\
+     (z = r (bind (g (apply_parameters ys 0
+        (lift (S #g) (length us) d))) us d) \/
+      exists2 d', essential d d' & z = r (bind (g (jump #g ys)) us d')))
+  \/
+  (exists r' X',
+     static r' /\ z = r' (bind X' us d) /\
+     forall e, essential (r (bind X us e)) (r' (bind X' us e))).
+Proof.
+  intros r Hr.
+  induction Hr as [| r0 ts0 c0 Hr0 IH ]; simpl; intros X us d z Hz.
+  (* Case: the context is empty. *)
+  - dependent destruction Hz.
+    + left.
+      exists h, xs.
+      repeat split; auto.
+    + left.
+      exists h, xs.
+      repeat split; auto.
+      right.
+      exists c2; auto.
+    + right.
+      exists context_hole, b2.
+      repeat split; auto with cps.
+      intros e.
+      now apply essential_bind_left.
+  (* Case: the context has one more bind. *)
+  - dependent destruction Hz.
+    (* Subcase: a jump was fired above our bind. *)
+    + edestruct static_context_bind_decomposition with (r := r0) (g := h)
+        as (g', ?, (?, ?)); eauto.
+      right.
+      exists (context_left r0 ts0 c0), (g' (apply_parameters xs 0
+        (lift (S #h) (length ts0) c0))).
+      repeat split; auto with cps.
+      * subst; simpl.
+        now rewrite compose_context_is_sound.
+      * intros e.
+        simpl.
+        apply essential_headjmp_helper2 with (n := #h) (xs := xs)
+          (h := compose_context r0 (context_left g' us e)).
+        (* Obligations for the helper. *)
+        -- apply static_compose_context; auto with cps.
+        -- assumption.
+        -- rewrite compose_context_bvars; simpl.
+           subst h; rewrite compose_context_bvars; simpl.
+           reflexivity.
+        -- rewrite compose_context_is_sound; simpl.
+           now subst X.
+        -- rewrite compose_context_is_sound; simpl.
+           reflexivity.
+    (* Subcase: a link was made above our bind. *)
+    + edestruct static_context_bind_decomposition with (r := r0) (g := h)
+        as (g', ?, (?, ?)); eauto.
+      right.
+      exists (context_left r0 ts0 c2), X.
+      repeat split.
+      * auto with cps.
+      * simpl; now f_equal.
+      * intros e.
+        simpl.
+        apply essential_link_helper2 with (n := #h) (xs := xs)
+          (h := compose_context r0 (context_left g' us e)).
+        -- apply static_compose_context; auto with cps.
+        -- assumption.
+        -- assumption.
+        -- rewrite compose_context_bvars; simpl.
+           subst h; rewrite compose_context_bvars; simpl.
+           reflexivity.
+        -- rewrite compose_context_is_sound; simpl.
+           now subst X.
+    (* Subcase: the step was performed further down. *)
+    + edestruct IH as [ (g, (ys, (?, (?, (?, ?))))) | (r', (X', (?, (?, ?)))) ];
+        eauto.
+      * left.
+        exists g, ys.
+        repeat split; auto.
+        destruct H2.
+        -- left; simpl.
+           now f_equal.
+        -- destruct H2 as (d', ?, ?).
+           right; exists d'; auto.
+           simpl; now f_equal.
+      * right.
+        exists (context_left r' ts0 c0), X'.
+        repeat split; auto with cps.
+        -- simpl; now f_equal.
+        -- intros e; simpl.
+           now apply essential_bind_left.
+Qed.
+
+Lemma rt_essential_map:
+  forall f: pseudoterm -> pseudoterm,
+  (forall a b, essential a b -> essential (f a) (f b)) ->
+  forall a b,
+  rt(essential) a b ->
+  rt(essential) (f a) (f b).
+Proof.
+  induction 2.
+  - apply rt_step; auto.
+  - apply rt_refl.
+  - now apply rt_trans with (f y).
+Qed.
+
+Lemma t_essential_map:
+  forall f: pseudoterm -> pseudoterm,
+  (forall a b, essential a b -> essential (f a) (f b)) ->
+  forall a b,
+  t(essential) a b ->
+  t(essential) (f a) (f b).
+Proof.
+  induction 2.
+  - apply t_step; auto.
+  - now apply t_trans with (f y).
+Qed.
+
+(* Reducing the continuation which is about to be copied is a congruence for
+   the copy which appears inside of the static spine. *)
+
+Lemma essential_copy_congruence:
+  forall r,
+  static r ->
+  forall g,
+  static g ->
+  forall ys us c a b,
+  essential a b ->
+  essential
+    (r (bind (g (apply_parameters ys 0 (lift (S #g) (length us) a))) us c))
+    (r (bind (g (apply_parameters ys 0 (lift (S #g) (length us) b))) us c)).
+Proof.
+  intros.
+  apply essential_static_context; auto.
+  apply essential_bind_left.
+  apply essential_static_context; auto.
+  apply essential_apply_parameters.
+  now apply essential_lift.
+Qed.
+
+Lemma essential_link_congruence:
+  forall r,
+  static r ->
+  forall g,
+  static g ->
+  forall ys us a b,
+  length ys = length us ->
+  essential a b ->
+  essential (r (bind (g (jump #g ys)) us a)) (r (bind (g (jump #g ys)) us b)).
+Proof.
+  intros.
+  apply essential_static_context; auto.
+  now apply essential_link.
+Qed.
+
+Lemma t_rt_essential_trans:
+  forall b c,
+  rt(essential) b c ->
+  forall a,
+  t(essential) a b ->
+  t(essential) a c.
+Proof.
+  induction 1; intros.
+  - apply t_trans with x; auto.
+    now apply t_step.
+  - assumption.
+  - apply IHclos_refl_trans2.
+    now apply IHclos_refl_trans1.
+Qed.
+
+(* Essential strong normalization is preserved when we replace the continuation
+   of a bind, anywhere along the static spine, by an essential reduct of it.
+   Notice that the essential relation itself has no congruence rule for the
+   right hand side of a bind, so this can't be derived from the congruence. *)
+
+Lemma sn_essential_bind_right:
+  forall b,
+  SN essential b ->
+  forall r X us c1,
+  static r ->
+  b = r (bind X us c1) ->
+  forall c2,
+  rt(essential) c1 c2 ->
+  SN essential (r (bind X us c2)).
+Proof.
+  intros b Hb.
+  induction Hb using SN_ind.
+  intros r X us c1 Hr Heq c2 Hc.
+  subst.
+  constructor; intros z Hz.
+  fold (SN essential); unfold transp in Hz.
+  edestruct essential_bind_right_mirror with (r := r) (X := X) (us := us)
+    (d := c2) (z := z) as
+    [ (g, (ys, (Hg, (Hys, (HX, Hcase))))) | (r', (X', (Hr', (Hz', Hstep)))) ];
+    auto.
+  (* Case: the step happened exactly at our bind. *)
+  - subst X.
+    destruct Hcase as [ ? | (c3, ?, ?) ]; subst z.
+    (* Subcase: the jump was fired, copying the continuation. *)
+    + apply H2 with (y := r (bind (g (apply_parameters ys 0
+        (lift (S #g) (length us) c2))) us c1))
+        (r := r) (X := g (apply_parameters ys 0
+        (lift (S #g) (length us) c2))) (us := us) (c1 := c1) (c2 := c2).
+      * apply t_rt_essential_trans with (r (bind (g (apply_parameters ys 0
+          (lift (S #g) (length us) c1))) us c1)).
+        -- apply rt_essential_map with (f := fun c =>
+             r (bind (g (apply_parameters ys 0
+               (lift (S #g) (length us) c))) us c1)); auto.
+           intros.
+           now apply essential_copy_congruence.
+        -- apply t_step.
+           apply essential_static_context; auto.
+           now apply essential_headjmp.
+      * assumption.
+      * reflexivity.
+      * assumption.
+    (* Subcase: the step recursed into the continuation. *)
+    + apply H2 with (y := r (bind (g (jump #g ys)) us c3))
+        (r := r) (X := g (jump #g ys)) (us := us) (c1 := c3) (c2 := c3).
+      * apply t_essential_map with (f := fun c =>
+          r (bind (g (jump #g ys)) us c)).
+        -- intros.
+           now apply essential_link_congruence.
+        -- apply clos_rt_t with c2.
+           ++ assumption.
+           ++ now apply t_step.
+      * assumption.
+      * reflexivity.
+      * apply rt_refl.
+  (* Case: the step is independent of the continuation. *)
+  - subst z.
+    apply H2 with (y := r' (bind X' us c1)) (r := r') (X := X') (us := us)
+      (c1 := c1) (c2 := c2).
+    + apply t_step.
+      apply Hstep.
+    + assumption.
+    + reflexivity.
+    + assumption.
+Qed.
+
+Lemma sn_essential_step:
+  forall a b,
+  SN essential a ->
+  essential a b ->
+  SN essential b.
+Proof.
+  intros a b ? ?.
+  destruct H.
+  now apply H.
+Qed.
+
+Lemma sn_essential_rt:
+  forall a b,
+  rt(essential) a b ->
+  SN essential a ->
+  SN essential b.
+Proof.
+  induction 1; intros; auto.
+  now apply sn_essential_step with x.
+Qed.
+
+(* Local copies of two unicity results about contexts; these are also proved in
+   the Reduction module, but we keep local copies here so that this file does
+   not depend on a rebuilt interface for them. *)
+
+Lemma static_context_jump_unicity:
+  forall h,
+  static h ->
+  forall r,
+  static r ->
+  forall f g xs ys,
+  h (jump f xs) = r (jump g ys) ->
+  h = r /\ f = g /\ xs = ys.
+Proof.
+  induction 1; intros.
+  - dependent destruction H; simpl in H0.
+    + dependent destruction H0; auto.
+    + discriminate.
+  - dependent destruction H0; simpl in H1.
+    + discriminate.
+    + dependent destruction H1.
+      destruct IHstatic with h0 f g xs ys as (?H, (?H, ?H)); auto.
+      subst; auto.
+Qed.
+
+Lemma compose_context_left_unicity:
+  forall r s h ts c h' ts' c',
+  compose_context r (context_left h ts c) =
+    compose_context s (context_left h' ts' c') ->
+  #h = #h' ->
+  r = s /\ h = h' /\ ts = ts' /\ c = c'.
+Proof.
+  induction r; destruct s; simpl; intros; try discriminate.
+  - dependent destruction H; auto.
+  - dependent destruction H.
+    rewrite compose_context_bvars in H0; simpl in H0; lia.
+  - dependent destruction H.
+    rewrite compose_context_bvars in H0; simpl in H0; lia.
+  - dependent destruction H.
+    destruct IHr with s h ts1 c1 h' ts' c' as (?H, (?H, (?H, ?H))); auto.
+    subst; auto.
+  - dependent destruction H.
+    destruct IHr with s h ts1 c h' ts' c' as (?H, (?H, (?H, ?H))); auto.
+    subst; auto.
+Qed.
+
+(* As head reduction is deterministic, and every essential step is performed at
+   the head redex of a term, there's a single position where an essential step
+   may happen; so the following inversion principle is complete. *)
+
+Lemma essential_static_bind_jump_inversion:
+  forall r g ys us c,
+  static r ->
+  static g ->
+  length ys = length us ->
+  forall z,
+  essential (r (bind (g (jump #g ys)) us c)) z ->
+  z = r (bind (g (apply_parameters ys 0 (lift (S #g) (length us) c))) us c) \/
+  exists2 c', essential c c' & z = r (bind (g (jump #g ys)) us c').
+Proof.
+  intros until 3; intros z Hz.
+  apply essential_decomposition in Hz as
+    (r', (g', (xs', (ts', (c', (Hr', (Hg', (Hlen', (Heq, Hcase))))))))).
+  assert (compose_context r (context_left g us c) (jump #g ys) =
+    compose_context r' (context_left g' ts' c') (jump #g' xs')) as Heq2.
+  { do 2 rewrite compose_context_is_sound; simpl.
+    exact Heq. }
+  destruct static_context_jump_unicity with
+    (compose_context r (context_left g us c))
+    (compose_context r' (context_left g' ts' c'))
+    (bound #g) (bound #g') ys xs' as (Ha, (Hb, Hc)).
+  - apply static_compose_context; auto with cps.
+  - apply static_compose_context; auto with cps.
+  - exact Heq2.
+  - dependent destruction Hb.
+    destruct compose_context_left_unicity with r r' g us c g' ts' c'
+      as (?, (?, (?, ?))); auto.
+    subst.
+    assumption.
+Qed.
+
+(* If the copy which the head redex would make is essentially normalizing, and
+   so is the continuation which is about to be copied, then the term itself is
+   essentially normalizing. *)
+
+Lemma sn_essential_spine:
+  forall c,
+  SN essential c ->
+  forall r g ys us c0,
+  static r ->
+  static g ->
+  length ys = length us ->
+  rt(essential) c0 c ->
+  SN essential (r (bind (g (apply_parameters ys 0
+    (lift (S #g) (length us) c0))) us c0)) ->
+  SN essential (r (bind (g (jump #g ys)) us c)).
+Proof.
+  intros c Hc.
+  induction Hc using SN_ind.
+  intros r g ys us c0 Hr Hg Hys Hc0 Hsn.
+  constructor; intros z Hz.
+  fold (SN essential); unfold transp in Hz.
+  apply essential_static_bind_jump_inversion in Hz as [ ? | (c', ?, ?) ]; auto.
+  (* Case: the head redex was fired. *)
+  - subst z.
+    apply sn_essential_bind_right with
+      (b := r (bind (g (apply_parameters ys 0
+        (lift (S #g) (length us) x))) us c0))
+      (r := r) (X := g (apply_parameters ys 0
+        (lift (S #g) (length us) x))) (us := us) (c1 := c0) (c2 := x); auto.
+    apply sn_essential_rt with (r (bind (g (apply_parameters ys 0
+      (lift (S #g) (length us) c0))) us c0)); auto.
+    apply rt_essential_map with (f := fun d =>
+      r (bind (g (apply_parameters ys 0
+        (lift (S #g) (length us) d))) us c0)); auto.
+    intros.
+    now apply essential_copy_congruence.
+  (* Case: we recursed into the continuation. *)
+  - subst z.
+    apply H2 with (y := c') (r := r) (g := g) (ys := ys) (us := us)
+      (c0 := c0); auto.
+    + now apply t_step.
+    + apply rt_trans with x; auto.
+      now apply rt_step.
+Qed.
 
 Lemma sn_essential_sn_head:
   forall b,
@@ -169,8 +887,31 @@ Proof.
   induction H using SN_ind.
   constructor; intros.
   fold (SN essential); unfold transp in H0.
-  admit.
-Admitted.
+  (* Any essential step is performed at the head redex, so we may split the
+     term into the static spine leading to the jump and the continuation which
+     is about to be copied into it. *)
+  assert (H1 := H0).
+  apply essential_decomposition in H1 as
+    (r, (g, (ys, (us, (c, (Hr, (Hg, (Hys, (Heq, _))))))))).
+  subst x.
+  (* By the inductive hypothesis, firing the head redex leads to a term which
+     is essentially strongly normalizing. *)
+  assert (SN essential (r (bind (g (apply_parameters ys 0
+    (lift (S #g) (length us) c))) us c))) as Hsn.
+  - apply H2.
+    apply t_step.
+    now apply head_longjmp.
+  - apply sn_essential_step with (r (bind (g (jump #g ys)) us c)).
+    + apply sn_essential_spine with (c0 := c); auto.
+      (* The continuation is a subterm of the copy, so it is normalizing. *)
+      * apply SN_preimage with (f := fun d =>
+          r (bind (g (apply_parameters ys 0
+            (lift (S #g) (length us) d))) us c)); auto.
+        intros.
+        now apply essential_copy_congruence.
+      * apply rt_refl.
+    + assumption.
+Qed.
 
 Require Export Local.Lambda.Calculus.
 
@@ -1291,13 +2032,68 @@ Qed.
 
 (* -------------------------------------------------------------------------- *)
 
+(* Reduction may be reordered w.r.t. taking subterms: if we take a subterm and
+   then reduce it, we may instead reduce inside of the term and only then take
+   the (reduced) subterm. This lemma is a local copy of the one proved in the
+   call-by-name file. *)
+
+Lemma bar:
+  forall e,
+  SN full e ->
+  SN (union full (transp subterm)) e.
+Proof.
+  intros.
+  apply reordering_preserves_sn.
+  - apply local_reordering.
+    intros a c (b, ?, ?).
+    unfold transp in H0.
+    destruct H0.
+    + exists (abstraction t c); eauto with cps.
+    + exists (application c x); eauto with cps.
+    + exists (application f c); eauto with cps.
+  - intros a.
+    apply subterm_is_well_founded.
+  - assumption.
+Qed.
+
+Lemma sn_beta_lift:
+  forall c,
+  SN beta c ->
+  forall i k,
+  SN beta (lift i k c).
+Proof.
+  induction 1; intros.
+  constructor; intros y ?.
+  destruct beta_lift_inversion with i k x y as (z, ?); auto.
+  subst.
+  apply H0.
+  now apply beta_unlift with i k.
+Qed.
+
+Lemma sn_beta_bind_jump:
+  forall ts c,
+  SN beta c ->
+  SN beta (bind (jump 1 [CPS.bound 0]) ts c).
+Proof.
+  induction 1; intros.
+  constructor; intros y ?.
+  unfold transp in H1.
+  dependent destruction H1.
+  - destruct h; simpl in x; discriminate.
+  - dependent destruction H1.
+  - apply H0.
+    assumption.
+Qed.
+
 Lemma lambda_sn_implies_beta_normal_form:
   forall e,
   SN full e ->
   forall b,
   cbv_cps e b -> WN beta b.
 Proof.
-  induction 1 using SN_ind; intros.
+  intros e ?.
+  apply bar in H.
+  induction H using SN_ind; intros.
   destruct x.
   - clear H2.
     dependent destruction H0.
@@ -1306,7 +2102,13 @@ Proof.
     + inversion 1.
   - dependent destruction H0.
     apply cbv_cps_lift_inversion in H0 as (c, ?, ?); subst.
-    admit.
+    apply uniform_normalization.
+    apply sn_beta_bind_jump.
+    apply sn_beta_lift.
+    apply uniform_normalization.
+    apply H2 with x; auto.
+    apply t_step; right; constructor.
+  - admit.
 Admitted.
 
 Theorem preservation_of_strong_normalization:

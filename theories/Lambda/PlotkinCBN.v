@@ -653,6 +653,114 @@ Proof.
       lia.
 Qed.
 
+(* TODO: move me! *)
+
+Lemma static_context_lift:
+  forall h,
+  static h ->
+  forall i k,
+  static (Context.context_lift i k h).
+Proof.
+  induction 1; simpl; intros.
+  - constructor.
+  - now constructor.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma static_context_subst:
+  forall h,
+  static h ->
+  forall y k,
+  static (Context.context_subst y k h).
+Proof.
+  induction 1; simpl; intros.
+  - constructor.
+  - now constructor.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma head_longjmp_helper:
+  forall h r xs ts c n a b ts' c',
+  static h ->
+  static r ->
+  length xs = length ts ->
+  n = #h ->
+  a = jump n xs ->
+  b = apply_parameters xs 0 (lift (S n) (length ts) c) ->
+  ts' = ts ->
+  c' = c ->
+  head (r (bind (h a) ts c)) (r (bind (h b) ts' c')).
+Proof.
+  intros; subst.
+  now apply head_longjmp.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma lambda_lift_bound_lt:
+  forall i k (n: nat),
+  k > n ->
+  lift i k (bound n) = bound n.
+Proof.
+  Transparent Substitution.lift.
+  intros.
+  unfold Substitution.lift, Substitution.traverse; simpl.
+  unfold lift_fun.
+  destruct (le_gt_dec k n).
+  - lia.
+  - reflexivity.
+  Opaque Substitution.lift.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma lambda_lift_bound_ge:
+  forall i k (n: nat),
+  k <= n ->
+  lift i k (bound n) = bound (i + n).
+Proof.
+  Transparent Substitution.lift.
+  intros.
+  unfold Substitution.lift, Substitution.traverse; simpl.
+  unfold lift_fun.
+  destruct (le_gt_dec k n).
+  - reflexivity.
+  - lia.
+  Opaque Substitution.lift.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma lambda_not_free_lift_inversion:
+  forall e k,
+  not_free k e ->
+  exists f,
+  e = lift 1 k f.
+Proof.
+  intros e.
+  induction e; intros k ?.
+  - dependent destruction H.
+    rename n0 into m.
+    destruct (le_gt_dec m n).
+    + exists (bound (n - 1)).
+      rewrite lambda_lift_bound_ge by lia.
+      f_equal; lia.
+    + exists (bound n).
+      rewrite lambda_lift_bound_lt by lia.
+      reflexivity.
+  - dependent destruction H.
+    edestruct IHe as (f, ?); eauto.
+    exists (abstraction t f).
+    now subst.
+  - dependent destruction H.
+    edestruct IHe1 as (f1, ?); eauto.
+    edestruct IHe2 as (f2, ?); eauto.
+    exists (application f1 f2).
+    now subst.
+Qed.
+
 Lemma cbn_simulates_substitution:
   forall e b1,
   cbn_cps e b1 ->
@@ -678,8 +786,9 @@ Proof.
       apply step_gc.
       apply cbn_cps_not_free with e b1 0 in H; auto.
       (* Clearly... *)
-      admit.
-    + assert (exists f, e = lift 1 0 f) as (f, ?) by admit; subst.
+      now apply not_free_switch_bindings.
+    + assert (exists f, e = lift 1 0 f) as (f, ?) by
+        (now apply lambda_not_free_lift_inversion); subst.
       rewrite subst_lift_simplification in H2 by lia.
       rewrite lift_zero_e_equals_e in H2.
       apply cbn_cps_lift_inversion in H0 as (b, ?, ?); subst.
@@ -745,7 +854,7 @@ Proof.
       * replace (subst x 0 (h (lift (1 + context_bvars h) 0 x))) with
           (subst x 0 (h (context_bvars h))); auto.
         apply subst_linear_substitution.
-Admitted.
+Qed.
 
 Lemma cbn_simulates_beta:
   forall t e x b c,
@@ -777,8 +886,100 @@ Proof.
      this transformation, [b1] has the closest two variables switched (so 0 is
      the x and 1 is the current continuation), and [b2] has a fresh variable at
      position 1 (the current continuation for [b1]). *)
-  admit.
-Admitted.
+  exists (bind (bind (bind (lift 2 1 (switch_bindings 0 b1)) [void]
+    (lift 3 1 b2)) [void; void] (lift 2 2 b1)) [void]
+    (bind (jump 1 [CPS.bound 2; CPS.bound 0]) [void] (lift 2 1 b2))).
+  (* We perform two head steps: one for the beta redex itself, and another one
+     in order to pass the argument (as a thunk) to the abstraction's body. *)
+  - apply t_trans with (bind (bind (bind (jump 1 [CPS.bound 3; CPS.bound 0])
+      [void] (lift 3 1 b2)) [void; void] (lift 2 2 b1)) [void]
+      (bind (jump 1 [CPS.bound 2; CPS.bound 0]) [void] (lift 2 1 b2))).
+    + apply t_step.
+      apply head_longjmp_helper with
+        (h := Context.context_left Context.context_hole [void; void]
+          (lift 2 2 b1))
+        (r := Context.context_hole)
+        (xs := [CPS.bound 0])
+        (ts := [void])
+        (n := 1)
+        (c := bind (jump 1 [CPS.bound 2; CPS.bound 0]) [void] (lift 2 1 b2)).
+      * repeat constructor.
+      * constructor.
+      * reflexivity.
+      * reflexivity.
+      * reflexivity.
+      * rewrite apply_parameters_cons.
+        rewrite apply_parameters_nil.
+        simpl.
+        rewrite lift_distributes_over_bind.
+        rewrite subst_distributes_over_bind.
+        rewrite lift_distributes_over_jump.
+        rewrite subst_distributes_over_jump.
+        simpl.
+        now sigma.
+      * reflexivity.
+      * reflexivity.
+    + apply t_step.
+      apply head_longjmp_helper with
+        (h := Context.context_left Context.context_hole [void] (lift 3 1 b2))
+        (r := Context.context_left Context.context_hole [void]
+          (bind (jump 1 [CPS.bound 2; CPS.bound 0]) [void] (lift 2 1 b2)))
+        (xs := [CPS.bound 3; CPS.bound 0])
+        (ts := [void; void])
+        (n := 1)
+        (c := lift 2 2 b1).
+      * repeat constructor.
+      * repeat constructor.
+      * reflexivity.
+      * reflexivity.
+      * reflexivity.
+      * simpl.
+        unfold switch_bindings, apply_parameters.
+        now sigma.
+      * reflexivity.
+      * reflexivity.
+  (* Now we perform two garbage collection steps, and we're left with exactly
+     the term we need in order to simulate the substitution. *)
+  - apply star_trans with (bind (bind (lift 1 1 (switch_bindings 0 b1)) [void]
+      (lift 2 1 b2)) [void]
+      (bind (jump 1 [CPS.bound 2; CPS.bound 0]) [void] (lift 2 1 b2))).
+    + apply star_step.
+      apply step_bind_left.
+      replace (bind (lift 1 1 (switch_bindings 0 b1)) [void] (lift 2 1 b2)) with
+        (remove_binding 0 (bind (lift 2 1 (switch_bindings 0 b1)) [void]
+          (lift 3 1 b2))).
+      * apply step_gc.
+        constructor.
+        -- apply Metatheory.lifting_more_than_n_makes_not_free_n; lia.
+        -- repeat constructor.
+        -- simpl.
+           apply Metatheory.lifting_more_than_n_makes_not_free_n; lia.
+      * symmetry.
+        unfold remove_binding.
+        rewrite subst_distributes_over_bind.
+        simpl.
+        f_equal; symmetry; apply Metatheory.subst_lift_simplification; lia.
+    + apply star_trans with (bind (switch_bindings 0 b1) [void] (lift 1 1 b2)).
+      * apply star_step.
+        replace (bind (switch_bindings 0 b1) [void] (lift 1 1 b2)) with
+          (remove_binding 0 (bind (lift 1 1 (switch_bindings 0 b1)) [void]
+            (lift 2 1 b2))).
+        -- apply step_gc.
+           constructor.
+           ++ apply Metatheory.lifting_more_than_n_makes_not_free_n; lia.
+           ++ repeat constructor.
+           ++ simpl.
+              apply Metatheory.lifting_more_than_n_makes_not_free_n; lia.
+        -- symmetry.
+           unfold remove_binding.
+           rewrite subst_distributes_over_bind.
+           simpl.
+           f_equal.
+           ++ rewrite Metatheory.subst_lift_simplification by lia.
+              now rewrite Metatheory.lift_zero_e_equals_e.
+           ++ symmetry; apply Metatheory.subst_lift_simplification; lia.
+      * now apply cbn_simulates_substitution with e x.
+Qed.
 
 (* TODO: move me! *)
 
@@ -796,8 +997,30 @@ Lemma head_lift:
   forall i k,
   head (lift i k b) (lift i k c).
 Proof.
-  admit.
-Admitted.
+  induction 1; intros.
+  do 2 rewrite Context.context_lift_is_sound.
+  do 2 rewrite lift_distributes_over_bind.
+  do 2 rewrite Context.context_lift_is_sound.
+  rewrite lift_distributes_over_jump.
+  rewrite lift_bound_lt by lia.
+  rewrite lift_distributes_over_apply_parameters.
+  eapply head_longjmp_helper with (xs := map _ xs).
+  - now apply static_context_lift.
+  - now apply static_context_lift.
+  - rewrite map_length.
+    rewrite traverse_list_length.
+    assumption.
+  - symmetry.
+    apply Context.context_lift_bvars.
+  - reflexivity.
+  - f_equal.
+    symmetry.
+    rewrite traverse_list_length.
+    rewrite Metatheory.lift_lift_permutation by lia.
+    f_equal; lia.
+  - reflexivity.
+  - reflexivity.
+Qed.
 
 (* TODO: move me! *)
 
@@ -908,6 +1131,117 @@ Proof.
     now apply IHfull.
 Qed.
 
+(* TODO: move me! *)
+
+Lemma t_step_bind_left:
+  LEFT t(step).
+Proof.
+  induction 1; eauto with cps.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma t_step_bind_right:
+  RIGHT t(step).
+Proof.
+  induction 1; eauto with cps.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma t_step_lift:
+  forall a b,
+  t(step) a b ->
+  forall i k,
+  t(step) (lift i k a) (lift i k b).
+Proof.
+  induction 1; intros.
+  - apply t_step.
+    now apply step_lift.
+  - now apply t_trans with (lift i k y).
+Qed.
+
+(* TODO: move me! *)
+
+Lemma t_step_head:
+  inclusion t(head) t(step).
+Proof.
+  induction 1.
+  - apply t_step.
+    now apply step_head.
+  - now apply t_trans with y.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma t_step_star:
+  forall a b,
+  t(step) a b ->
+  forall c,
+  [b =>* c] ->
+  t(step) a c.
+Proof.
+  intros.
+  apply rt_characterization in H0.
+  destruct H0.
+  - now apply t_trans with b.
+  - assumption.
+Qed.
+
+(* Simulation actually takes at least one step, as the translation of a redex
+   always has a head redex in it. *)
+
+Lemma cbn_simulation_strict:
+  forall e f,
+  full e f ->
+  forall b c,
+  cbn_cps e b ->
+  cbn_cps f c ->
+  t(step) b c.
+Proof.
+  induction 1; intros.
+  (* Case: full_beta. *)
+  - rename b into e, b0 into b.
+    destruct cbn_simulates_beta with t e x b c as (d, ?, ?).
+    + assumption.
+    + assumption.
+    + apply t_step_star with d.
+      * now apply t_step_head.
+      * assumption.
+  (* Case: full_abstraction. *)
+  - dependent destruction H0.
+    dependent destruction H1.
+    apply cbn_cps_lift_inversion in H0 as (c1, ?, ?).
+    apply cbn_cps_lift_inversion in H1 as (c2, ?, ?).
+    specialize IHfull with c1 c2; subst.
+    apply t_step_bind_right.
+    apply t_step_lift.
+    now apply IHfull.
+  (* Case: full_application_left. *)
+  - dependent destruction H0.
+    dependent destruction H1.
+    assert (c0 = c); eauto 2 with cps.
+    clear H0_0 H1_0; subst.
+    apply cbn_cps_lift_inversion in H0_ as (c1, ?, ?).
+    apply cbn_cps_lift_inversion in H1_ as (c2, ?, ?).
+    specialize IHfull with c1 c2; subst.
+    apply t_step_bind_left.
+    apply t_step_lift.
+    now apply IHfull.
+  (* Case: full_application_right. *)
+  - dependent destruction H0.
+    dependent destruction H1.
+    assert (b0 = b); eauto 2 with cps.
+    clear H0_ H1_; subst.
+    apply cbn_cps_lift_inversion in H0_0 as (b1, ?, ?).
+    apply cbn_cps_lift_inversion in H1_0 as (b2, ?, ?).
+    specialize IHfull with b1 b2; subst.
+    apply t_step_bind_right.
+    apply t_step_bind_right.
+    apply t_step_lift.
+    now apply IHfull.
+Qed.
+
 Lemma termination_nonvalue:
   forall e,
   ~value e ->
@@ -988,6 +1322,267 @@ Proof.
       assumption.
 Qed.
 
+(* TODO: move me! *)
+
+Lemma lambda_lift_bound_inversion:
+  forall (n: nat) i k,
+  exists m: nat,
+  lift i k (bound n) = bound m.
+Proof.
+  Transparent Substitution.lift.
+  intros.
+  unfold Substitution.lift, Substitution.traverse; simpl.
+  unfold lift_fun.
+  destruct (le_gt_dec k n); eauto.
+  Opaque Substitution.lift.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma lambda_lift_abstraction_inversion:
+  forall e i k t g,
+  lift i k e = abstraction t g ->
+  exists f,
+  e = abstraction t f.
+Proof.
+  destruct e; intros.
+  - destruct lambda_lift_bound_inversion with n i k as (m, ?).
+    rewrite H0 in H.
+    inversion H.
+  - replace (lift i k (abstraction t e)) with
+      (abstraction t (lift i (S k) e)) in H by reflexivity.
+    dependent destruction H.
+    eauto.
+  - replace (lift i k (application e1 e2)) with
+      (application (lift i k e1) (lift i k e2)) in H by reflexivity.
+    inversion H.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma full_lift_inversion:
+  forall e i k f,
+  full (lift i k e) f ->
+  exists g,
+  full e g.
+Proof.
+  induction e; intros.
+  - destruct lambda_lift_bound_inversion with n i k as (m, ?).
+    rewrite H0 in H.
+    inversion H.
+  - replace (lift i k (abstraction t e)) with
+      (abstraction t (lift i (S k) e)) in H by reflexivity.
+    dependent destruction H.
+    edestruct IHe as (g, ?); eauto with cps.
+  - replace (lift i k (application e1 e2)) with
+      (application (lift i k e1) (lift i k e2)) in H by reflexivity.
+    dependent destruction H.
+    + destruct e1.
+      * destruct lambda_lift_bound_inversion with n i k as (m, ?).
+        rewrite H in x.
+        inversion x.
+      * exists (subst e2 0 e1).
+        constructor.
+      * inversion x.
+    + edestruct IHe1 as (g, ?); eauto with cps.
+    + edestruct IHe2 as (g, ?); eauto with cps.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma normal_full_lift:
+  forall e,
+  normal full e ->
+  forall i k,
+  normal full (lift i k e).
+Proof.
+  intros e ? i k f ?.
+  edestruct full_lift_inversion as (g, ?); eauto.
+  now apply H with g.
+Qed.
+
+(* The continuation variable is always used by a CPS translated term, so the
+   translation never has a garbage collection redex at the top. *)
+
+Lemma cbn_cps_uses_continuation:
+  forall e c,
+  cbn_cps e c ->
+  ~CPS.not_free 0 c.
+Proof.
+  destruct 1; intro X; dependent destruction X.
+  - dependent destruction H.
+    dependent destruction H.
+    lia.
+  - dependent destruction X1.
+    dependent destruction X1.
+    lia.
+  - simpl in X2.
+    dependent destruction X2.
+    dependent destruction X2_1.
+    dependent destruction H2.
+    dependent destruction H2.
+    lia.
+Qed.
+
+(* We say that a term jumps to the (free) variable [k] if there is a jump to
+   it somewhere inside of it; this is the shape needed for a term to be the
+   left hand side of a (CTXJMP) redex. *)
+
+Inductive jumps_to: nat -> pseudoterm -> Prop :=
+  | jumps_to_jump:
+    forall k xs,
+    jumps_to k (jump (CPS.bound k) xs)
+  | jumps_to_bind_left:
+    forall k b ts c,
+    jumps_to (S k) b ->
+    jumps_to k (bind b ts c)
+  | jumps_to_bind_right:
+    forall k b ts c,
+    jumps_to (length ts + k) c ->
+    jumps_to k (bind b ts c).
+
+Local Hint Constructors jumps_to: cps.
+
+Lemma jumps_to_context:
+  forall h: Context.context,
+  forall k e,
+  jumps_to (#h + k) e ->
+  jumps_to k (h e).
+Proof.
+  induction h; simpl; intros.
+  - assumption.
+  - constructor.
+    apply IHh.
+    replace (#h + S k) with (S (#h + k)) by lia.
+    assumption.
+  - apply jumps_to_bind_right.
+    apply IHh.
+    replace (#h + (length ts + k)) with (#h + length ts + k) by lia.
+    assumption.
+Qed.
+
+Lemma jumps_to_ctxjmp:
+  forall h: Context.context,
+  forall xs,
+  jumps_to 0 (h (jump #h xs)).
+Proof.
+  intros.
+  apply jumps_to_context.
+  rewrite Nat.add_0_r.
+  constructor.
+Qed.
+
+Lemma not_free_jumps_to:
+  forall k c,
+  jumps_to k c ->
+  ~CPS.not_free k c.
+Proof.
+  induction 1; intro.
+  - dependent destruction H.
+    dependent destruction H.
+    lia.
+  - dependent destruction H0.
+    contradiction.
+  - dependent destruction H0.
+    contradiction.
+Qed.
+
+(* The translation of a term which is not an abstraction never jumps to its own
+   continuation, so it can't be the left hand side of a (CTXJMP) redex. *)
+
+Lemma cbn_cps_doesnt_jump_to_continuation:
+  forall e c,
+  cbn_cps e c ->
+  (forall t f, e <> abstraction t f) ->
+  ~jumps_to 0 c.
+Proof.
+  destruct 1; intros.
+  - intro X.
+    dependent destruction X.
+  - exfalso.
+    now apply H0 with t e.
+  - intro X.
+    dependent destruction X.
+    + apply cbn_cps_lift_inversion in H as (b1, ?, ?); subst.
+      apply not_free_jumps_to in X.
+      apply X.
+      apply Metatheory.lifting_more_than_n_makes_not_free_n; lia.
+    + simpl in X.
+      dependent destruction X.
+      * dependent destruction X.
+      * simpl in X.
+        apply cbn_cps_lift_inversion in H0 as (b2, ?, ?); subst.
+        apply not_free_jumps_to in X.
+        apply X.
+        apply Metatheory.lifting_more_than_n_makes_not_free_n; lia.
+Qed.
+
+Lemma normal_form_preservation_aux:
+  forall e c,
+  cbn_cps e c ->
+  normal full e ->
+  normal step c.
+Proof.
+  induction 1; intros.
+  (* Case: bound. *)
+  - intros d ?.
+    inversion H0.
+  (* Case: abstraction. *)
+  - assert (normal full (lift 1 1 e)).
+    { apply normal_full_lift.
+      intros g ?.
+      apply H0 with (abstraction t g).
+      now constructor. }
+    clear H0; rename H1 into H0.
+    intros d ?.
+    dependent destruction H1.
+    (* There's no jump to the continuation in here. *)
+    4: now apply IHcbn_cps with c2.
+    3: inversion H1.
+    1: destruct h; simpl in x; try discriminate.
+    (* The continuation is clearly used. *)
+    dependent destruction H1.
+    dependent destruction H2.
+    dependent destruction H2.
+    lia.
+  (* Case: application. *)
+  - assert (normal full f).
+    { intros g ?.
+      apply H1 with (application g x).
+      now constructor. }
+    assert (normal full x).
+    { intros g ?.
+      apply H1 with (application f g).
+      now constructor. }
+    assert (forall t g, f <> abstraction t g).
+    { intros t g ?; subst.
+      apply H1 with (subst x 0 g).
+      constructor. }
+    intros d ?.
+    dependent destruction H5.
+    4: dependent destruction H5.
+    4: destruct h; simpl in x0; try discriminate.
+    5: inversion H5.
+    5: apply IHcbn_cps2 with c2; auto.
+    5: now apply normal_full_lift.
+    3: apply IHcbn_cps1 with b2; auto.
+    3: now apply normal_full_lift.
+    2: apply cbn_cps_uses_continuation with (lift 1 0 f) b; auto.
+    2: dependent destruction H5.
+    2: apply Forall_inv_tail in H6.
+    2: apply Forall_inv in H6.
+    2: dependent destruction H6.
+    2: lia.
+    (* The function is not an abstraction, so it can't jump to its own
+       continuation. *)
+    apply cbn_cps_doesnt_jump_to_continuation with (lift 1 0 f)
+      (h (jump #h xs)); auto.
+    + intros t g ?.
+      edestruct lambda_lift_abstraction_inversion as (f', ?); eauto.
+      now apply H4 with t f'.
+    + apply jumps_to_ctxjmp.
+Qed.
+
 Lemma normal_form_preservation:
   forall e,
   normal full e ->
@@ -995,10 +1590,130 @@ Lemma normal_form_preservation:
   cbn_cps e c ->
   normal step c.
 Proof.
-  admit.
-Admitted.
+  intros.
+  now apply normal_form_preservation_aux with e.
+Qed.
 
 (* -------------------------------------------------------------------------- *)
+
+(* TODO: move me! *)
+
+Lemma lambda_subst_bound_lt:
+  forall (y: term) k n,
+  k > n ->
+  subst y k (bound n) = bound n.
+Proof.
+  intros; now sigma.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma lambda_subst_bound_eq:
+  forall (y: term) k,
+  subst y k (bound k) = lift k 0 y.
+Proof.
+  intros; now sigma.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma lambda_subst_bound_gt:
+  forall (y: term) k n,
+  n > k ->
+  subst y k (bound n) = bound (n - 1).
+Proof.
+  intros; sigma; f_equal; lia.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma not_free_subst:
+  forall b y p k,
+  not_free (S (p + k)) b ->
+  not_free p y ->
+  not_free (p + k) (subst y k b).
+Proof.
+  induction b; intros.
+  - destruct (lt_eq_lt_dec n k) as [ [ ?H | ?H ] | ?H ].
+    + rewrite lambda_subst_bound_lt by lia.
+      constructor; lia.
+    + subst.
+      rewrite lambda_subst_bound_eq.
+      replace (p + k) with (k + p) by lia.
+      apply (proj1 (not_free_lift_zero y p k)).
+      assumption.
+    + rewrite lambda_subst_bound_gt by lia.
+      dependent destruction H.
+      constructor; lia.
+  - replace (subst y k (abstraction t b)) with
+      (abstraction t (subst y (S k) b)) by reflexivity.
+    dependent destruction H.
+    constructor.
+    replace (S (p + k)) with (p + S k) by lia.
+    apply IHb; auto.
+    replace (S (p + S k)) with (S (S (p + k))) by lia.
+    assumption.
+  - replace (subst y k (application b1 b2)) with
+      (application (subst y k b1) (subst y k b2)) by reflexivity.
+    dependent destruction H.
+    constructor.
+    + now apply IHb1.
+    + now apply IHb2.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma not_free_full:
+  forall e f,
+  full e f ->
+  forall n,
+  not_free n e -> not_free n f.
+Proof.
+  induction 1; intros.
+  - dependent destruction H.
+    dependent destruction H.
+    replace n with (n + 0) by lia.
+    apply not_free_subst; auto.
+    now replace (S (n + 0)) with (S n) by lia.
+  - dependent destruction H0.
+    constructor.
+    now apply IHfull.
+  - dependent destruction H0.
+    constructor.
+    + now apply IHfull.
+    + assumption.
+  - dependent destruction H0.
+    constructor.
+    + assumption.
+    + now apply IHfull.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma closed_full:
+  forall e,
+  closed e ->
+  forall f,
+  full e f ->
+  closed f.
+Proof.
+  intros e ? f ? n.
+  apply not_free_full with e; auto.
+Qed.
+
+(* TODO: move me! *)
+
+Lemma closed_cbn:
+  forall e,
+  closed e ->
+  forall f,
+  cbn e f ->
+  closed f.
+Proof.
+  intros.
+  apply closed_full with e; auto.
+  now apply full_cbn.
+Qed.
 
 Definition cbn_terminates (e: term): Prop :=
   exists2 v,
@@ -1050,11 +1765,11 @@ Proof.
     + destruct H2 with y c as (k, ?).
       * now apply t_step.
       * (* Reduction can't introduce free variables! *)
-        admit.
+        now apply closed_cbn with x.
       * assumption.
       * destruct H6 as (d, ?, ?).
         exists k, d; eauto with cps.
-Admitted.
+Qed.
 
 Lemma adequacy_if:
   forall e,
@@ -1097,9 +1812,13 @@ Proof.
         (* TODO: refactor, please... *)
         assumption.
         (* Sure, from H and H4, reduction can't introduce free variables. *)
-        admit.
+        now apply closed_cbn with e.
         (* Clearly, from H9 and H10. *)
-        admit.
+        apply star_trans with z.
+        2: clear -H9; induction H9;
+           try (apply star_step; now apply step_smol); eauto with cps.
+        clear -H10; induction H10;
+          try (apply star_step; now apply step_inner); eauto with cps.
         assumption.
         (* Now we can terminate! *)
         exists g; eauto with cps.
@@ -1277,29 +1996,23 @@ Lemma bar:
   SN full e ->
   SN (union full (transp subterm)) e.
 Proof.
-  induction 1 using SN_ind.
-  induction subterm_is_well_founded with x.
-  clear H0.
-  assert (forall y : term,
-     subterm y x ->
-     SN full y ->
-     SN (union full (transp subterm)) y).
-  - intros.
-    apply H1; clear H1; auto; intros.
-    rename y0 into z.
-    assert (exists2 w, t(full) x w & subterm z w) as (w, ?, ?).
-    + edestruct foo; eauto with cps.
-      admit.
-    + specialize (H2 w H4).
-      destruct H2.
-      apply H2; right.
-      assumption.
-  - clear H1.
-    constructor; destruct 1.
-    + apply H2; auto with cps.
-    + apply H0; auto with cps.
-      admit.
-Admitted.
+  intros.
+  apply reordering_preserves_sn.
+  (* Reduction may be reordered w.r.t. taking subterms: if we take a subterm
+     and then reduce it, we may instead reduce inside of the term and only
+     then take the (reduced) subterm. *)
+  - apply local_reordering.
+    intros a c (b, ?, ?).
+    unfold transp in H0.
+    destruct H0.
+    + exists (abstraction t c); eauto with cps.
+    + exists (application c x); eauto with cps.
+    + exists (application f c); eauto with cps.
+  (* The subterm relation is well-founded. *)
+  - intros a.
+    apply subterm_is_well_founded.
+  - assumption.
+Qed.
 
 Lemma lambda_sn_implies_beta_normal_form:
   forall e,
@@ -1495,9 +2208,10 @@ Section TypePreservation.
       * now apply cbn_simulation with e f.
       * apply rt_characterization in H4.
         destruct H4; auto.
-        (* Can't happen! *)
-        admit.
+        (* This can only happen if the translation didn't change, but we know
+           that simulation performs at least one step. *)
+        now apply cbn_simulation_strict with e f.
     - assumption.
-  Admitted.
+  Qed.
 
 End TypePreservation.

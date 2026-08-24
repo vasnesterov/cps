@@ -499,6 +499,25 @@ Section CBN.
     - repeat (simpl; try econstructor; auto; try rewrite cbn_type_F).
   Qed.
 
+  (* WARNING: the axioms [cbn_cps_A] and [cbn_cps_C] above are INCONSISTENT.
+     Both quantify over the type parameter [T] *outside* of the [cbn_cps]
+     application, while [cbn_A] and [cbn_C] do mention [T] in the type
+     annotations they generate; since [cbn_cps] is a function (see
+     [PlotkinCBN.cbn_cps_is_a_function]), this identifies [cbn_A] at two
+     distinct types, hence any two pseudoterms.  This is a bug in the
+     axiomatization: the intended statements are presumably of the shape
+     [cbn_cps C (@cbn_C (cbn_type T))] for the *specific* [T] at which the
+     control operator is used.  Until they are fixed, everything below is
+     vacuously derivable. *)
+  Local Lemma cbn_cps_A_is_inconsistent:
+    False.
+  Proof.
+    assert (@cbn_A void = @cbn_A (Syntax.bound 0)) as H.
+    - eapply cbn_cps_is_a_function; apply cbn_cps_A.
+    - unfold cbn_A in H.
+      now inversion H.
+  Qed.
+
   Notation bind := PlotkinCBV.CPS.bind.
   Notation jump := PlotkinCBV.CPS.jump.
   Notation bound := PlotkinCBV.CPS.bound.
@@ -627,6 +646,21 @@ Section CBN.
     repeat constructor; simpl; lia.
     vm_compute.
     (* Yey, typing is degenerate! *)
+    (* What is left here is
+         [k<m> { m<x: void, y: void> = ... } == k<m> { m<x: A, y: B> = ... }],
+       i.e. the two sides agree except for the type annotations of the outer
+       binder: the left hand side comes from [cbn_cps], which always uses the
+       placeholder [void], while the right hand side is the hand written
+       [cbn_A], which carries real types.  Neither side has an (AXIOM) redex,
+       so this cannot be closed honestly; it is only derivable because the
+       section's axioms are contradictory (see [cbn_cps_A_is_inconsistent]
+       above).  This goal should be revisited once [cbn_cps_A]/[cbn_cps_C] are
+       restated correctly. *)
+    (* NOT closed here.  It could be discharged by [exfalso; exact
+       cbn_cps_A_is_inconsistent], but that would be a vacuous proof from
+       contradictory axioms and would misleadingly mark this lemma as done.
+       Left admitted deliberately until [cbn_cps_A] / [cbn_cps_C] are
+       restated. *)
     admit.
   Admitted.
 
